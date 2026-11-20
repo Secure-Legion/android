@@ -234,7 +234,8 @@ class DeviceRosterStore(private val database: SecureLegionDatabase) {
                 }
                 for (table in arrayOf("device_transport_epochs", "device_transport_sessions",
                     "device_transport_jobs", "device_transport_receipts",
-                    "device_transport_skipped_keys")) {
+                    "device_transport_skipped_keys", "device_chat_responses",
+                    "device_chat_requests", "device_chat_settled", "device_chat_repairs", "device_legacy_text_relay")) {
                     db.execSQL("DELETE FROM $table WHERE account_ed = ? AND peer_device_id = ?",
                         arrayOf(account, removed))
                 }

@@ -31,7 +31,8 @@ internal class DeviceSyncLiveCaptureStore(
                 arrayOf(peerDeviceId, snapshot, snapshot, nowMs))
             // This one indexed selection never repeats at reconnect or after ACK.
             db.query(SimpleSQLiteQuery(if (linked)
-                "SELECT message_id FROM linked_chat_messages " +
+                "SELECT message_id FROM linked_chat_messages m WHERE NOT EXISTS " +
+                    "(SELECT 1 FROM device_legacy_text_relay r WHERE r.direction='out' AND r.message_id=m.message_id) " +
                     "ORDER BY timestamp_ms DESC,message_id DESC LIMIT 50"
                 else "SELECT messageId FROM messages " +
                     "ORDER BY timestamp DESC,id DESC LIMIT 50")).use { cursor ->

@@ -18,7 +18,11 @@ class DeviceSyncSchemaDeviceTest {
         val db = database.openHelper.writableDatabase
         db.query("PRAGMA user_version").use { cursor ->
             assertTrue(cursor.moveToFirst())
-            assertEquals(66, cursor.getInt(0))
+            assertEquals(70, cursor.getInt(0))
+        }
+        db.query("SELECT name FROM sqlite_master WHERE type='table' AND name IN " +
+            "('device_chat_responses','device_chat_requests','device_chat_settled','device_chat_repairs','device_legacy_text_relay')").use { cursor ->
+            assertEquals(5, cursor.count)
         }
         db.query("SELECT name FROM sqlite_master WHERE type='trigger' AND " +
             "name LIKE 'device_sync_capture_contact_%'").use { cursor ->

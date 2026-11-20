@@ -108,23 +108,17 @@ internal class DeviceSyncLivePublisher(
         when (row.type) {
             "TEXT" -> delta.put("content", decryptText(row.encrypted))
             "IMAGE" -> {
-                val bytes = readMedia(row.attachmentData, "image_messages", 4 * 1024 * 1024)
-                try {
-                    val plain = decryptImage(bytes)
-                    try { delta.put("attachment_type", "image")
-                        .put("attachment_data", Base64.encodeToString(plain, Base64.NO_WRAP)) }
-                    finally { plain.fill(0) }
-                } finally { bytes.fill(0) }
+                val plain = readChatMedia("IMAGE", row.attachmentData)
+                try { delta.put("attachment_type", "image")
+                    .put("attachment_data", Base64.encodeToString(plain, Base64.NO_WRAP)) }
+                finally { plain.fill(0) }
             }
             "VOICE" -> {
                 require(row.voiceDuration != null && row.voiceDuration in 0..86_400)
-                val bytes = readMedia(row.voicePath, "voice_messages", 5_242_880)
-                try {
-                    val plain = decryptVoice(bytes)
-                    try { delta.put("voice_duration", row.voiceDuration)
-                        .put("voice_data", Base64.encodeToString(plain, Base64.NO_WRAP)) }
-                    finally { plain.fill(0) }
-                } finally { bytes.fill(0) }
+                val plain = readChatMedia("VOICE", row.voicePath)
+                try { delta.put("voice_duration", row.voiceDuration)
+                    .put("voice_data", Base64.encodeToString(plain, Base64.NO_WRAP)) }
+                finally { plain.fill(0) }
             }
             "STICKER" -> delta.put("attachment_type", "sticker")
                 .put("attachment_data", requireNotNull(row.attachmentData))
@@ -174,7 +168,8 @@ internal class DeviceSyncLivePublisher(
                 "m.read,m.edited,m.reply_to_id,c.x25519,m.media_path," +
                 "m.voice_duration,m.attachment_data,m.self_destruct_ttl," +
                 "m.self_destruct_at FROM linked_chat_messages m JOIN linked_chat_contacts c " +
-                "ON c.account_ed=m.account_ed WHERE m.message_id=? LIMIT 1",
+                "ON c.account_ed=m.account_ed WHERE m.message_id=? AND NOT EXISTS " +
+                "(SELECT 1 FROM device_legacy_text_relay r WHERE r.direction='out' AND r.message_id=m.message_id) LIMIT 1",
             arrayOf(id)
         )).use { c ->
             if (!c.moveToFirst()) null else Row(c.getString(0), c.getInt(1) == 1,
@@ -191,6 +186,15 @@ internal class DeviceSyncLivePublisher(
                 if (c.getString(4) == "VOICE" && !c.isNull(9)) c.getString(9) else null,
                 if (c.isNull(10)) null else c.getInt(10))
         }
+
+    fun readChatMedia(type: String, path: String?): ByteArray {
+        require(type == "IMAGE" || type == "VOICE")
+        val image = type == "IMAGE"
+        val bytes = readMedia(path, if (image) "image_messages" else "voice_messages",
+            if (image) 4 * 1024 * 1024 else 5 * 1024 * 1024)
+        return try { if (image) decryptImage(bytes) else decryptVoice(bytes) }
+            finally { bytes.fill(0) }
+    }
 
     private fun readMedia(path: String?, folder: String, maxBytes: Int): ByteArray {
         require(path != null)

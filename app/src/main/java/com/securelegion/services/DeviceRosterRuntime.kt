@@ -31,6 +31,7 @@ import com.securelegion.sync.DeviceSyncAccountSettingsReceiver
 import com.securelegion.database.DeviceSyncChunkStore
 import com.securelegion.database.DeviceSyncOutboxStore
 import com.securelegion.database.DeviceTransportSessionStore
+import com.securelegion.database.DeviceLegacyTextRelay
 import com.securelegion.sync.DeviceSyncAccountSettingsPublisher
 import com.securelegion.sync.DeviceSyncOutboundWire
 import com.securelegion.sync.DeviceSyncContactReceiver
@@ -41,7 +42,6 @@ import com.securelegion.sync.DeviceSyncLiveMessageReceiver
 import com.securelegion.sync.DeviceSyncLiveReceiptReceiver
 import com.securelegion.sync.DeviceSyncMediaFiles
 import com.securelegion.sync.DeviceSyncLivePublisher
-import com.securelegion.sync.DeviceTransportFrame
 import com.securelegion.sync.DeviceGroupFrame
 import com.securelegion.sync.DeviceChatPayloadStore
 import androidx.sqlite.db.SimpleSQLiteQuery
@@ -107,7 +107,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
         val linkedCrypto = if (primary) null else LinkedProfileContentCrypto(context)
         val localCapabilities = setOf(
             "tor_metadata_only_v1", "contact_roster_v1", "durable_history_v2",
-            "account_profile_v1", "group_links_v1", DeviceSyncTorPolicy.LIVE_CAPABILITY)
+            "account_profile_v1", "group_links_v1", DeviceSyncTorPolicy.LIVE_CAPABILITY, DeviceLegacyTextRelay.TOPIC)
         try {
             val databaseKey = if (primary) keyManager.getDatabasePassphrase()
                 else linkedStore!!.activeDatabaseKey()
@@ -121,13 +121,6 @@ internal class DeviceRosterRuntime(private val context: Context) {
                     .trim().take(64).ifBlank { "Android" }
                 DeviceRosterAuthority(roster).ensurePrimaryRoster(keyManager, identity, model)
             }
-            if (!roster.isLocalAuthorized(account, identity.deviceId, 0x02)) {
-                if (roster.isLocalAuthorized(account, identity.deviceId, 0x04))
-                    runGroupOnlySession(database, roster, account, identity)
-                return
-            }
-            val exchange = DeviceRosterExchange(database, roster)
-            val syncHost = DeviceSyncFsHost(account, identity, roster)
             val settingsReceiver = DeviceSyncAccountSettingsReceiver(database, roster)
             val mediaFiles = if (primary) DeviceSyncMediaFiles(context, keyManager)
                 else DeviceSyncMediaFiles(context, linkedCrypto!!::encryptImage,
@@ -159,6 +152,20 @@ internal class DeviceRosterRuntime(private val context: Context) {
             val chatPayloads = DeviceChatPayloadStore(
                 if (primary) keyManager::encryptDeviceSyncContent else linkedCrypto!!::encryptText,
                 mediaFiles::storeRaw, linkedChat)
+            val chat = DeviceChatTransportRuntime(context, database, roster, transport, chatPayloads,
+                account, identity, primary, if (primary) keyManager::decryptMessageContent else linkedCrypto!!::decryptText,
+                livePublisher::readChatMedia) {
+                SessionManager.isUnlocked(context) && networkReady() && roster.isLocalAuthorized(account, identity.deviceId, 1) &&
+                    (if (primary) keyManager.getSigningPublicKey().contentEquals(account)
+                     else linkedStore?.activeProfile()?.accountEd?.contentEquals(account) == true)
+            }
+            if (!roster.isLocalAuthorized(account, identity.deviceId, 2)) {
+                if (roster.isLocalAuthorized(account, identity.deviceId, 1) || roster.isLocalAuthorized(account, identity.deviceId, 4))
+                    runLimitedSession(database, roster, account, identity, chat)
+                return
+            }
+            val exchange = DeviceRosterExchange(database, roster)
+            val syncHost = DeviceSyncFsHost(account, identity, roster)
             val peerCapabilities = HashMap<String, Set<String>>()
             val lastHelloMs = HashMap<String, Long>()
             val lastGroupPrepareMs = HashMap<String, Long>()
@@ -213,6 +220,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
             var reconnectBootstrap = true
             var nextSourceCheckMs = 0L
             var lastSourceSequence = sourceSequence(database)
+            val chatJob = CoroutineScope(kotlin.coroutines.coroutineContext).launch(Dispatchers.IO) { chat.run() }
             try {
                 if (primary) runCatching { settingsPublisher.capturePrimary(context, keyManager) }
                     .onFailure { Log.w(TAG, "Account setting capture deferred: ${it.message}") }
@@ -250,72 +258,6 @@ internal class DeviceRosterRuntime(private val context: Context) {
                                 DeviceGroupFrame.TYPE -> handleGroupFrame(frame, account,
                                     identity, roster, delegatedReceiver, delegatedDelivery,
                                     database)
-                                0xC0 -> {
-                                    val incoming = DeviceTransportFrame.parse(frame)
-                                    require(incoming.recipientAccount.contentEquals(account) &&
-                                        incoming.recipientDeviceId == identity.deviceId)
-                                    val peer = roster.authorizedPeer(incoming.senderAccount,
-                                        incoming.senderDeviceId, 0x01)
-                                        ?: throw IllegalArgumentException("Unknown C0 sender")
-                                    val reply = when (incoming.kind) {
-                                        DeviceTransportFrame.Kind.SESSION_REQUEST ->
-                                            transport.acceptRequest(incoming, identity)
-                                        DeviceTransportFrame.Kind.PREKEY -> {
-                                            transport.acceptPrekey(incoming, identity)
-                                            // The queued first DATA is ready now; do not wait for
-                                            // the periodic transport sweep before sealing it.
-                                            nextSendMs = 0L
-                                            null
-                                        }
-                                        DeviceTransportFrame.Kind.DATA -> {
-                                            var changedContactId: Long? = null
-                                            val ack = transport.acceptData(incoming, identity,
-                                                { db, logicalId, plaintext ->
-                                                    val accountReady = chatPayloads.apply(db,
-                                                        incoming.senderAccount, logicalId, plaintext)
-                                                    if (primary) {
-                                                        val accountEd = android.util.Base64.encodeToString(
-                                                            incoming.senderAccount,
-                                                            android.util.Base64.NO_WRAP)
-                                                        changedContactId = db.query(SimpleSQLiteQuery(
-                                                            "SELECT id FROM contacts WHERE publicKeyBase64=? " +
-                                                                "AND isBlocked=0 LIMIT 1",
-                                                            arrayOf(accountEd)
-                                                        )).use { if (it.moveToFirst()) it.getLong(0) else null }
-                                                    }
-                                                    accountReady
-                                                })
-                                            // acceptData returns only after the payload and ACK commit.
-                                            changedContactId?.let { contactId ->
-                                                runCatching {
-                                                    context.sendBroadcast(Intent(
-                                                        "com.securelegion.MESSAGE_RECEIVED").apply {
-                                                        setPackage(context.packageName)
-                                                        putExtra("CONTACT_ID", contactId)
-                                                    })
-                                                }.onFailure {
-                                                    Log.w(TAG, "C0 chat refresh deferred: ${it.message}")
-                                                }
-                                            }
-                                            ack
-                                        }
-                                        DeviceTransportFrame.Kind.DEVICE_STORAGE_ACK,
-                                        DeviceTransportFrame.Kind.ACCOUNT_STORAGE_ACK -> {
-                                            transport.acceptAcknowledgment(incoming, identity)
-                                            Log.i(TAG, "C0 ACK committed kind=${incoming.kind} " +
-                                                "job=${incoming.jobId.take(4).joinToString("") {
-                                                    "%02x".format(it.toInt() and 255)
-                                                }}")
-                                            null
-                                        }
-                                        else -> throw IllegalArgumentException("Unsupported C0 kind")
-                                    }
-                                    if (reply != null && SessionManager.isUnlocked(context) &&
-                                        roster.authorizedPeer(incoming.senderAccount,
-                                            incoming.senderDeviceId, 0x01)?.onion == peer.onion) {
-                                        RustBridge.sendDeviceOnionFrame(peer.onion, reply)
-                                    }
-                                }
                                 0xB6, 0xB7 -> {
                                     val peerId = DeviceSyncWireRoute.peerId(frame,
                                         identity.deviceId, account)
@@ -345,7 +287,13 @@ internal class DeviceRosterRuntime(private val context: Context) {
                                                 }
                                                 DeviceSyncFrameV2.Kind.PUSH -> {
                                                     val topic = inner.payload.optString("topic")
-                                                    if (topic == "contacts") {
+                                                    if (topic == DeviceLegacyTextRelay.TOPIC &&
+                                                        peerCapabilities[peerId]?.contains(topic) == true) {
+                                                        val result = DeviceLegacyTextRelay.receive(context, database, roster,
+                                                            account, identity.deviceId, peerId, inner.payload, System.currentTimeMillis())
+                                                        if (result != null) sendSyncApplication(syncHost, roster, account,
+                                                            identity.deviceId, peerId, peer.onion, DeviceSyncFrameV2.Kind.PUSH, result)
+                                                    } else if (topic == "contacts") {
                                                         val part = DeviceSyncPushWire.parse(inner,
                                                             liveNegotiated = false)
                                                         if (contactReceiver.receive(account,
@@ -480,30 +428,6 @@ internal class DeviceRosterRuntime(private val context: Context) {
                         nextSendMs = now + 10_000L
                         pumpGroup(account, identity, roster, delegatedMessages,
                             delegatedDelivery, database, now)
-                        if (roster.isLocalAuthorized(account, identity.deviceId, 0x01, now)) {
-                            repeat(3) {
-                                if (transport.nextDataWire(account, identity,
-                                        draftOnly = true) == null) return@repeat
-                            }
-                            for (pending in transport.dueSends(identity, now)) {
-                                if (!SessionManager.isUnlocked(context) ||
-                                    !roster.isLocalAuthorized(account, identity.deviceId,
-                                        0x01, now)) break
-                                val frame = DeviceTransportFrame.parse(pending.wire)
-                                if (!frame.senderAccount.contentEquals(account) ||
-                                    roster.authorizedPeer(frame.recipientAccount,
-                                        pending.peerId, 0x01, now)?.onion != pending.onion) continue
-                                val sent = runCatching {
-                                    RustBridge.sendDeviceOnionFrame(pending.onion, pending.wire)
-                                }.onFailure { Log.w(TAG, "C0 send deferred: ${it.message}") }
-                                    .getOrDefault(false)
-                                Log.d(TAG, "C0 dispatch kind=${frame.kind} counter=${frame.counter} " +
-                                    "job=${frame.jobId.take(4).joinToString("") {
-                                        "%02x".format(it.toInt() and 255)
-                                    }} send_returned=$sent")
-                                transport.recordSendAttempt(pending.wire, now)
-                            }
-                        }
                         if (primary) runCatching {
                             settingsPublisher.capturePrimary(context, keyManager, now)
                         }.onFailure { Log.w(TAG, "Account setting capture deferred: ${it.message}") }
@@ -567,6 +491,17 @@ internal class DeviceRosterRuntime(private val context: Context) {
                                         lastHelloMs[peer.deviceId] = now
                                     }
                                 }
+                                if (control.ready && !primary && peerCapabilities[peer.deviceId]?.contains(DeviceLegacyTextRelay.TOPIC) == true &&
+                                    roster.isAuthorized(account, peer.deviceId, 3, now)) {
+                                    val sql = database.openHelper.writableDatabase
+                                    for (intent in DeviceLegacyTextRelay.due(sql, account, identity.deviceId,
+                                            peer.deviceId, linkedCrypto!!::decryptText, now)) {
+                                        sendSyncApplication(syncHost, roster, account, identity.deviceId,
+                                            peer.deviceId, peer.onion, DeviceSyncFrameV2.Kind.PUSH, intent)
+                                        DeviceLegacyTextRelay.attempted(sql, account, identity.deviceId,
+                                            peer.deviceId, intent.getString("message_id"), now)
+                                    }
+                                }
                                 if (control.ready && peerCapabilities[peer.deviceId]
                                         ?.contains("durable_history_v2") == true) {
                                     contactPublisher.prepareBatch(account, identity.deviceId,
@@ -615,6 +550,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
                     delay(250)
                 }
             } finally {
+                withContext(NonCancellable) { chatJob.cancelAndJoin() }
                 withContext(NonCancellable) { controlJob.cancelAndJoin() }
                 withContext(NonCancellable) { contactJob.cancelAndJoin() }
                 syncHost.close()
@@ -624,21 +560,24 @@ internal class DeviceRosterRuntime(private val context: Context) {
         } finally { linkedCrypto?.close(); identity.close() }
     }
 
-    private suspend fun runGroupOnlySession(database: SecureLegionDatabase,
+    private suspend fun runLimitedSession(database: SecureLegionDatabase,
                                             roster: DeviceRosterStore,
                                             account: ByteArray,
-                                            identity: LocalDeviceIdentity) {
+                                            identity: LocalDeviceIdentity, chat: DeviceChatTransportRuntime) {
         val receiver = DelegatedGroupReceiver(database)
         val delivery = DelegatedGroupDeliveryStore(database)
         val messages = DelegatedGroupMessageOutbox(database)
         val onion = identity.withTorServiceSeed { RustBridge.createDeviceOnionService(it) }
         check(onion == identity.onionAddress && RustBridge.startDeviceOnionListener())
+        val chatJob = CoroutineScope(kotlin.coroutines.coroutineContext).launch(Dispatchers.IO) { chat.run() }
         try {
             var nextSendMs = 0L
             var lastSequence = sourceSequence(database)
             while (kotlin.coroutines.coroutineContext.isActive &&
                 SessionManager.isUnlocked(context) && networkReady() &&
-                roster.isLocalAuthorized(account, identity.deviceId, 0x04)) {
+                !roster.isLocalAuthorized(account, identity.deviceId, 2) &&
+                (roster.isLocalAuthorized(account, identity.deviceId, 4) || roster.isLocalAuthorized(account, identity.deviceId, 1))) {
+                if (!roster.isLocalAuthorized(account, identity.deviceId, 4)) { delay(250); continue }
                 val frame = RustBridge.pollDeviceOnionFrame()
                 if (frame != null && frame.isNotEmpty() &&
                     frame[0].toInt() and 255 == DeviceGroupFrame.TYPE)
@@ -659,7 +598,10 @@ internal class DeviceRosterRuntime(private val context: Context) {
                 }
                 delay(250)
             }
-        } finally { RustBridge.stopDeviceOnionListener() }
+        } finally {
+            withContext(NonCancellable) { chatJob.cancelAndJoin() }
+            RustBridge.stopDeviceOnionListener()
+        }
     }
 
     private fun handleGroupFrame(wire: ByteArray, account: ByteArray,

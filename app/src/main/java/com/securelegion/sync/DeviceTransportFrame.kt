@@ -16,12 +16,27 @@ internal class DeviceTransportFrame private constructor(
 ) {
     enum class Kind(val code: Int) {
         SESSION_REQUEST(1), PREKEY(2), DATA(3), DEVICE_STORAGE_ACK(4),
-        RESPONSIBILITY_REQUEST(5), RESPONSIBILITY_ACK(6), ACCOUNT_STORAGE_ACK(7);
+        RESPONSIBILITY_REQUEST(5), RESPONSIBILITY_ACK(6), ACCOUNT_STORAGE_ACK(7),
+        BOOTSTRAP_NEEDED(8);
         companion object { fun from(code: Int) = entries.firstOrNull { it.code == code } }
     }
 
     val signature: ByteArray get() = wire.copyOfRange(wire.size - SIGNATURE_SIZE, wire.size)
     val exactWireHash: ByteArray get() = MessageDigest.getInstance("SHA-256").digest(wire)
+    fun replyOffer(): ByteArray = "Secure-C0-inline-repair-v1\u0000".toByteArray(Charsets.US_ASCII) + exactWireHash
+
+    fun matchesReply(reply: DeviceTransportFrame): Boolean {
+        if (version != reply.version || !senderAccount.contentEquals(reply.recipientAccount) ||
+            !recipientAccount.contentEquals(reply.senderAccount) || senderDeviceId != reply.recipientDeviceId ||
+            recipientDeviceId != reply.senderDeviceId || !sessionId.contentEquals(reply.sessionId) ||
+            counter != reply.counter || !jobId.contentEquals(reply.jobId)) return false
+        return when (kind) {
+            Kind.SESSION_REQUEST -> reply.kind == Kind.PREKEY
+            Kind.DATA -> reply.kind in setOf(Kind.DEVICE_STORAGE_ACK, Kind.ACCOUNT_STORAGE_ACK,
+                Kind.BOOTSTRAP_NEEDED) && exactWireHash.contentEquals(reply.payload)
+            else -> false
+        }
+    }
     val keyContext: String get() {
         val prekeyHash = exactHash(payload).joinToString("") {
             "%02x".format(it.toInt() and 0xff)
@@ -78,7 +93,7 @@ internal class DeviceTransportFrame private constructor(
                 Kind.PREKEY -> require(payload.size == 1600)
                 Kind.DATA -> require(payload.size >= 50 && payload[0].toInt() in 0..1 &&
                     payload.size >= 50 + payload[0].toInt() * 1600)
-                Kind.DEVICE_STORAGE_ACK, Kind.ACCOUNT_STORAGE_ACK -> require(payload.size == 32)
+                Kind.DEVICE_STORAGE_ACK, Kind.ACCOUNT_STORAGE_ACK, Kind.BOOTSTRAP_NEEDED -> require(payload.size == 32)
                 Kind.RESPONSIBILITY_REQUEST -> require(counter == 0L && payload.isEmpty())
                 Kind.RESPONSIBILITY_ACK -> require(counter == 0L && payload.size == 32)
             }

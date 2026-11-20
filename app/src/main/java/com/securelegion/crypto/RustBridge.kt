@@ -74,6 +74,9 @@ object RustBridge {
     external fun createDeviceOnionService(serviceSeed: ByteArray): String
     external fun startDeviceOnionListener(): Boolean
     external fun pollDeviceOnionFrame(): ByteArray?
+    external fun pollDeviceChatFrame(): ByteArray?
+    external fun replyDeviceChatFrame(handle: Long, reply: ByteArray): Boolean
+    external fun sendDeviceChatFrame(onion: String, wire: ByteArray, signature: ByteArray): ByteArray?
     external fun stopDeviceOnionListener()
     /** A bounded socket write only; application-level A5/settlement remains required. */
     external fun sendDeviceOnionFrame(onion: String, wire: ByteArray): Boolean

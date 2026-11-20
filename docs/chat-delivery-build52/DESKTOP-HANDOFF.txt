@@ -1,0 +1,55 @@
+Desktop implementation against Android build 52
+
+Use PROTOCOL.txt for the byte contract and PUBLIC-VECTOR.json for the
+signature, original message ID and receipt checks. The normal DATA, PREKEY
+and storage-ACK bodies are the existing C0v2 records.
+
+1. In the desktop device-onion transport, add the optional signed C0R1
+   record for outbound SESSION_REQUEST and DATA. Keep the incoming stream
+   available to return the verified prekey or post-commit receipt. An old
+   peer may close after the first record. Continue accepting its reverse
+   receipt. A successful Tor write is only an outbound attempt.
+
+2. In the durable delivery store, separate the user-visible event from each
+   recipient device's send counter and exact ciphertext. Store the bootstrap
+   until an exact ACK arrives from the same device and session. Cancel only
+   unassigned covered sibling drafts. Keep sealed siblings within their
+   own 16-counter windows. Schedule ready contacts independently. Preserve
+   authenticated, monotonically advancing generations across restarts.
+
+3. Commit the applied event, ratchet, canonical signed ACK and pending ACK
+   work together. Give interactive DATA, inbound processing and receipt
+   delivery capacity independent of history, roster and group work. Keep
+   the existing distinction between an external contact commit that should
+   publish to own-device history and an own-device import that would echo.
+   Device storage is enough for the delivered UI. Account storage also
+   requires durable ownership of the remaining account catch-up.
+
+4. Implement signed kind 8 only for a verified offer and prekey-state
+   failure. Reject changing an old job's ciphertext. Use the fresh outer
+   job and original application ID in the 0x72 wrapper. Persist exactly
+   which job authorized the repair. Compare the plaintext digest even if
+   ordinary DATA and repair race. Never use an ordinary timeout to infer
+   key loss or downgrade. Reuse the existing Dart missing-initial fixture
+   and add the Android-generated public vector.
+
+5. For a linked desktop and a pre-sync contact, queue the text and its
+   stable legacy ID before returning to the UI. Negotiate
+   legacy_dm_text_relay_v1 with the account primary over authenticated
+   own-device B6/B7. An account primary may be an Android device or an
+   upgraded iPhone. Use signed int64 decimal text for the nonce, the shared
+   created_ms and the ID derivation in PROTOCOL.txt. An offline primary
+   leaves the message queued. A primary acceptance alone does not show
+   Delivered. Keep the legacy contact private keys on the primary.
+
+Acceptance with Android 52
+
+* Desktop to Android and Android to desktop, cold and warm, with foreground
+  chats open. Capture queue wait, dial, wire write, commit and ACK per job.
+* Take one linked device offline while another acknowledges. The offline
+  device retains a usable session and eventually displays the event once.
+* Exercise an older C0 peer, a pre-sync contact reached via the primary,
+  an unavailable primary, a revoked linked device and a dropped reverse ACK.
+* Deliver both original and repair in either order, restart after each
+  commit, then resend both. Expect one UI row and only verified job-bound
+  receipts. An erased or expired source must never reappear through repair.
