@@ -48,6 +48,9 @@ use crate::network::tor::{
 };
 use crate::util::lock_recover;
 
+#[path = "device_chat_stream.rs"]
+pub mod device_chat_stream;
+
 const STALE_DIRECTORY_CACHE_SECS: u64 = 3 * 60 * 60;
 
 #[derive(Debug, Clone)]
@@ -2244,6 +2247,7 @@ pub fn shutdown_arti() {
     }
     lock_recover(&DEVICE_REND_REQUEST_STREAM).take();
     lock_recover(&DEVICE_FRAMES).clear();
+    device_chat_stream::clear();
 
     // 4. Clear onion addresses
     {
@@ -2715,8 +2719,8 @@ pub fn start_device_listener() -> Result<(), Box<dyn Error + Send + Sync>> {
             tokio::select! {
                 _ = cancel.cancelled() => break,
                 maybe = requests.next() => match maybe {
-                    Some(request) => { runtime_spawn(async move {
-                        if let Err(error) = accept_and_handle_device(request).await {
+                    Some(request) => { let session = cancel.clone(); runtime_spawn(async move {
+                        if let Err(error) = accept_and_handle_device(request, session).await {
                             log::warn!("Device onion frame rejected: {}", error);
                         }
                     }); }
@@ -2730,6 +2734,7 @@ pub fn start_device_listener() -> Result<(), Box<dyn Error + Send + Sync>> {
 
 async fn accept_and_handle_device(
     request: StreamRequest,
+    cancel: CancellationToken,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     use futures::io::AsyncReadExt as FuturesReadExt;
     let mut stream = request.accept(Connected::new_empty()).await?;
@@ -2747,6 +2752,9 @@ async fn accept_and_handle_device(
     if frame[0] == 0xC0 && (frame.len() < 275 || frame[5] != 2 ||
         u32::from_be_bytes(frame[1..5].try_into().unwrap()) as usize != frame.len() - 5) {
         return Err("Malformed C0 device frame".into());
+    }
+    if frame[0] == 0xC0 {
+        return device_chat_stream::receive(stream, frame, cancel).await;
     }
     if frame[0] == 0xC2 && (frame.len() < 317 || frame.len() > 100_261 || frame[5] != 1 ||
         u32::from_be_bytes(frame[1..5].try_into().unwrap()) as usize != frame.len() - 5) {
@@ -2773,6 +2781,7 @@ pub fn stop_device_listener() {
     lock_recover(&DEVICE_REND_REQUEST_STREAM).take();
     lock_recover(&DEVICE_ONION_ADDRESS).take();
     lock_recover(&DEVICE_FRAMES).clear();
+    device_chat_stream::clear();
 }
 
 // ───── Utilities ─────
