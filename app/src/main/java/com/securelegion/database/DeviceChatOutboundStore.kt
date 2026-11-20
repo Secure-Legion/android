@@ -52,7 +52,13 @@ internal class DeviceChatOutboundStore(
                 body.size in 5..(5 * 1024 * 1024 + 4) &&
                 voiceDuration != null && voiceDuration in 1..600))
         val signedRoster = roster.fetchSignedRoster(recipientAccount)
-            ?: throw IllegalStateException("Recipient device roster unavailable")
+        if (signedRoster == null) {
+            require(type == 0x00) { "The primary device is required to send media to a pre-sync contact" }
+            return LocalDeviceIdentity.loadExisting(context).use { identity ->
+                DeviceLegacyTextRelay.queue(database.openHelper.writableDatabase, roster, localAccount,
+                    identity.deviceId, recipientAccount, text, encryptText, nowMs)
+            }
+        }
         val recipient = Base64.encodeToString(recipientAccount, Base64.NO_WRAP)
         LocalDeviceIdentity.loadExisting(context).use { identity ->
             require(roster.isLocalAuthorized(localAccount, identity.deviceId, 0x01, nowMs))

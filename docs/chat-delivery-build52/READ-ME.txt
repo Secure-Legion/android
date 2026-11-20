@@ -1,0 +1,40 @@
+Android 52 direct-message delivery handoff
+20 November 2026
+
+Read PROTOCOL.txt first. IOS-HANDOFF.txt and DESKTOP-HANDOFF.txt list the
+platform changes and acceptance tests. PUBLIC-VECTOR.json was exported by
+the Android instrumentation test using temporary device identities. Run
+python verify_vector.py with Python cryptography installed to check the
+signatures, exact hashes, recovery binding and stable visible ID. The
+fixture demonstrates an account-storage receipt using a test commit callback.
+
+Verification on Android
+
+* 74 JVM tests passed.
+* 24 emulator regression tests passed. They cover chat delivery, independent
+  handshakes, epochs, sync schema, messages, groups, linked chat and nearby
+  history. The emulator was first seeded with the Pixel's build 51 APK and
+  its version 69 database, then updated in place to version 70.
+* A separate live Tor test passed on the Android emulator. Two temporary
+  device identities exchanged REQUEST/PREKEY on the offered stream, sent a
+  text, returned its signed receipt on that stream and replayed the same
+  DATA. The database held one recipient row. The 17.449-second test duration
+  includes setup and replay and is not a per-message benchmark.
+* Two host tests of the production Rust record functions passed. They
+  cover the original frame boundary, optional offer, bounded response,
+  truncated input, absent offer and oversized response.
+* The packaged arm64-v8a, armeabi-v7a and x86_64 native code sections
+  matched the locally rebuilt Rust libraries. All three chat JNI entry
+  points were present in each APK architecture.
+
+Artifacts
+
+Android package com.securelegion.fdroid, versionCode 52, 1.0.0-fdroid.
+APK SHA-256 51625fd7d65282247f179ea27d943ceff6c221b2b9f7adf47d6050513805bac4
+Native securelegion-crypto revision db3fb086b904ade2dd66ba7336a828ab257db410
+Native secure-legion-core revision fbb708bcf4a9ba857bc887011df34b3370d9408d
+
+Android-to-iPhone and Android-to-desktop latency and suspension behavior
+need measurements with the corresponding updated clients. Existing C0
+clients can still use the signed reverse-path ACK. Pre-sync primaries
+continue to use the legacy direct-message wire.

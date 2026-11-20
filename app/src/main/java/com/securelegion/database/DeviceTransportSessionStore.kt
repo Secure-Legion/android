@@ -241,8 +241,13 @@ internal class DeviceTransportSessionStore(
                     "s.local_device_id=j.local_device_id AND s.session_id=j.session_id " +
                     "AND s.direction='tx' WHERE j.local_device_id=? AND s.state='ready' " +
                     "AND (?=0 OR j.wire IS NULL) " +
+                    "AND (j.wire IS NOT NULL OR ((s.initial_cipher IS NULL OR s.counter<?) " +
+                    "AND NOT EXISTS (SELECT 1 FROM device_transport_jobs outstanding " +
+                    "WHERE outstanding.account_ed=j.account_ed AND outstanding.peer_device_id=j.peer_device_id " +
+                    "AND outstanding.local_device_id=j.local_device_id AND outstanding.session_id=j.session_id " +
+                    "AND outstanding.wire IS NOT NULL AND outstanding.counter<=s.counter-?))) " +
                     "ORDER BY j.created_at_ms LIMIT 1",
-                arrayOf(identity.deviceId, if (draftOnly) 1 else 0)
+                arrayOf(identity.deviceId, if (draftOnly) 1 else 0, RECEIVE_WINDOW, RECEIVE_WINDOW)
             )).use { c ->
                 if (!c.moveToFirst()) null else DataDraft(c.getString(0), c.getString(1),
                     c.getBlob(2), c.getBlob(3), if (c.isNull(4)) null else c.getBlob(4),
@@ -296,10 +301,16 @@ internal class DeviceTransportSessionStore(
             "SELECT s.account_ed,s.peer_device_id,a.syncOnion,s.prekey_wire " +
                 "FROM device_transport_sessions s JOIN authorized_devices a " +
                 "ON a.accountEd=s.account_ed AND a.deviceId=s.peer_device_id " +
+                "LEFT JOIN device_chat_requests r ON r.account_ed=s.account_ed " +
+                "AND r.peer_device_id=s.peer_device_id AND r.local_device_id=s.local_device_id " +
+                "AND r.session_id=s.session_id " +
                 "WHERE s.local_device_id=? AND s.direction='tx' AND s.state='requested' " +
+                "AND COALESCE(r.next_try_at_ms,0)<=? AND EXISTS (SELECT 1 FROM device_transport_jobs j " +
+                "WHERE j.account_ed=s.account_ed AND j.peer_device_id=s.peer_device_id " +
+                "AND j.local_device_id=s.local_device_id AND j.session_id=s.session_id) " +
                 "AND a.expiresAtMs>? AND (a.capabilities & 1)=1 " +
-                "ORDER BY s.created_at_ms LIMIT ?",
-            arrayOf(identity.deviceId, nowMs, limit)
+                "ORDER BY COALESCE(r.next_try_at_ms,0),s.created_at_ms LIMIT ?",
+            arrayOf(identity.deviceId, nowMs, nowMs, (limit / 2).coerceAtLeast(1))
         )).use { c -> buildList {
             while (c.moveToNext()) {
                 val account = Base64.getDecoder().decode(c.getString(0))
@@ -314,6 +325,9 @@ internal class DeviceTransportSessionStore(
                 "ON a.accountEd=j.account_ed AND a.deviceId=j.peer_device_id " +
                 "WHERE j.local_device_id=? AND j.wire IS NOT NULL " +
                 "AND j.next_try_at_ms<=? AND a.expiresAtMs>? AND (a.capabilities & 1)=1 " +
+                "AND j.rowid=(SELECT p.rowid FROM device_transport_jobs p WHERE p.local_device_id=j.local_device_id " +
+                "AND p.account_ed=j.account_ed AND p.peer_device_id=j.peer_device_id AND p.wire IS NOT NULL " +
+                "ORDER BY p.next_try_at_ms,p.created_at_ms,p.rowid LIMIT 1) " +
                 "ORDER BY j.next_try_at_ms,j.created_at_ms LIMIT ?",
             arrayOf(identity.deviceId, nowMs, nowMs, limit - requests.size)
         )).use { c -> buildList {
@@ -328,6 +342,16 @@ internal class DeviceTransportSessionStore(
 
     fun recordSendAttempt(wire: ByteArray, nowMs: Long = System.currentTimeMillis()) {
         val frame = DeviceTransportFrame.parse(wire)
+        if (frame.kind == DeviceTransportFrame.Kind.SESSION_REQUEST) {
+            val db = database.openHelper.writableDatabase
+            db.execSQL("""INSERT INTO device_chat_requests
+                (account_ed,peer_device_id,local_device_id,session_id,next_try_at_ms,attempts)
+                VALUES (?,?,?,?,?,1) ON CONFLICT(account_ed,peer_device_id,local_device_id,session_id)
+                DO UPDATE SET next_try_at_ms=? + MIN(120000,2000*(1 << MIN(attempts,6))),attempts=attempts+1""",
+                arrayOf(encoded(frame.recipientAccount), frame.recipientDeviceId, frame.senderDeviceId,
+                    frame.sessionId, nowMs + 2_000, nowMs))
+            return
+        }
         if (frame.kind != DeviceTransportFrame.Kind.DATA) return
         val db = database.openHelper.writableDatabase
         db.beginTransaction()
@@ -338,11 +362,10 @@ internal class DeviceTransportSessionStore(
                     "AND peer_device_id=? AND job_id=? AND wire_hash=?",
                 arrayOf(account, frame.recipientDeviceId, frame.jobId, frame.exactWireHash)
             )).use { if (it.moveToFirst()) it.getInt(0) else null } ?: return
-            val delays = longArrayOf(2_000, 5_000, 10_000, 30_000, 60_000, 120_000)
             db.execSQL("UPDATE device_transport_jobs SET attempts=attempts+1," +
                 "next_try_at_ms=? WHERE account_ed=? AND peer_device_id=? " +
                 "AND job_id=? AND wire_hash=?",
-                arrayOf(nowMs + delays[attempts.coerceIn(0, delays.lastIndex)], account,
+                arrayOf(nowMs + DeviceChatDeliveryStore.backoff(attempts), account,
                     frame.recipientDeviceId, frame.jobId, frame.exactWireHash))
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
@@ -351,7 +374,7 @@ internal class DeviceTransportSessionStore(
     /** Payload commit and exact-wire ACK share one database transaction. */
     fun acceptData(frame: DeviceTransportFrame, identity: LocalDeviceIdentity,
                    commitPayload: (SupportSQLiteDatabase, String, ByteArray) -> Boolean,
-                   nowMs: Long = System.currentTimeMillis()): ByteArray {
+                   nowMs: Long = System.currentTimeMillis(), allowRepair: Boolean = false): ByteArray {
         require(frame.version == 2 && frame.kind == DeviceTransportFrame.Kind.DATA &&
             frame.recipientDeviceId == identity.deviceId)
         authorize(frame.recipientAccount, identity.deviceId,
@@ -381,6 +404,7 @@ internal class DeviceTransportSessionStore(
                     old[0].hash.contentEquals(frame.exactWireHash)) {
                     "Conflicting transport replay"
                 }
+                DeviceChatDeliveryStore.enqueueResponse(db, DeviceTransportFrame.parse(old[0].ack), nowMs, allowRepair)
                 db.setTransactionSuccessful()
                 return old[0].ack
             }
@@ -398,15 +422,24 @@ internal class DeviceTransportSessionStore(
                 if (c.isNull(4)) null else c.getBlob(4),
                 if (c.isNull(5)) null else c.getBlob(5)) }
                 ?: throw IllegalArgumentException("Unknown transport session")
+            if (allowRepair && session.state == "prekey" && frame.payload[0] == 0.toByte()) {
+                require(frame.payload.size >= 50 && frame.payload[1] == 1.toByte() &&
+                    java.nio.ByteBuffer.wrap(frame.payload, 2, 8).long == frame.counter)
+                DeviceChatRepairStore.note(db, frame, "rx", nowMs)
+                require(DeviceChatRepairStore.allowNotice(db, frame, nowMs)) { "Bootstrap notice already sent" }
+                val needed = DeviceTransportFrame.sign(DeviceTransportFrame.Kind.BOOTSTRAP_NEEDED,
+                    frame.recipientAccount, frame.senderAccount, identity.deviceId, frame.senderDeviceId,
+                    frame.sessionId, frame.counter, frame.jobId, frame.exactWireHash, identity)
+                db.setTransactionSuccessful()
+                return needed.wire
+            }
             if (frame.counter != session.counter) Log.i(TAG,
                 "C0 receive ${if (frame.counter > session.counter) "gap" else "late"}: " +
                     "received=${frame.counter} expected=${session.counter} " +
                     "session=${sha256(frame.sessionId)} wire=${frame.exactWireHash.toHex()}")
             val decrypted = decryptData(db, frame, session, account, identity.deviceId)
             try {
-                val logicalId = DeviceTransportFrame.logicalId(frame.senderAccount,
-                    frame.senderDeviceId, frame.jobId)
-                val ready = commitPayload(db, logicalId, decrypted.plain)
+                val ready = DeviceChatRepairStore.apply(db, frame, decrypted.plain, nowMs, commitPayload)
                 val ack = DeviceTransportFrame.sign(
                     if (ready) DeviceTransportFrame.Kind.ACCOUNT_STORAGE_ACK
                         else DeviceTransportFrame.Kind.DEVICE_STORAGE_ACK,
@@ -432,6 +465,7 @@ internal class DeviceTransportSessionStore(
                     arrayOf(account, frame.senderDeviceId, identity.deviceId,
                         frame.sessionId, frame.counter, frame.jobId,
                         frame.exactWireHash, ack.wire, nowMs))
+                DeviceChatDeliveryStore.enqueueResponse(db, ack, nowMs, allowRepair)
                 db.setTransactionSuccessful()
                 return ack.wire
             } finally { decrypted.plain.fill(0); decrypted.nextChain?.fill(0) }
@@ -528,6 +562,90 @@ internal class DeviceTransportSessionStore(
         "%02x".format(it.toInt() and 255)
     }
 
+    /** A signed negative is evidence for exactly one old wire, never a delivery receipt. */
+    fun acceptBootstrapNeeded(frame: DeviceTransportFrame, identity: LocalDeviceIdentity,
+                              recover: (SupportSQLiteDatabase, String, String, Long) -> ByteArray?,
+                              now: Long = System.currentTimeMillis()) {
+        require(frame.kind == DeviceTransportFrame.Kind.BOOTSTRAP_NEEDED && frame.recipientDeviceId == identity.deviceId)
+        authorize(frame.recipientAccount, identity.deviceId, frame.senderAccount, frame.senderDeviceId, now)
+        val peer = roster.authorizedPeer(frame.senderAccount, frame.senderDeviceId, 1, now) ?: return
+        require(frame.verify(peer.signingKey))
+        val db = database.openHelper.writableDatabase
+        val account = encoded(frame.senderAccount)
+        val key = arrayOf<Any>(account, frame.senderDeviceId, identity.deviceId)
+        db.beginTransaction()
+        try {
+            authorize(frame.recipientAccount, identity.deviceId, frame.senderAccount, frame.senderDeviceId, now)
+            val old = db.query(SimpleSQLiteQuery("""SELECT wire,logical_id,created_at_ms FROM device_transport_jobs
+                WHERE account_ed=? AND peer_device_id=? AND local_device_id=? AND job_id=?
+                AND session_id=? AND counter=? AND wire_hash=?""", arrayOf(*key, frame.jobId,
+                frame.sessionId, frame.counter, frame.payload))).use { if (it.moveToFirst())
+                Triple(DeviceTransportFrame.parse(it.getBlob(0)), it.getString(1), it.getLong(2)) else null } ?: return
+            require(old.first.matchesReply(frame) && old.first.payload[0] == 0.toByte())
+            val covered = roster.isAuthorized(frame.senderAccount, frame.senderDeviceId, 3, now) &&
+                db.query(SimpleSQLiteQuery("""SELECT 1 FROM device_chat_settled WHERE account_ed=?
+                    AND local_device_id=? AND logical_id=? AND account_ack=1 AND expires_at_ms>? LIMIT 1""",
+                    arrayOf(account, identity.deviceId, old.second, now))).use { it.moveToFirst() }
+            if (covered) {
+                db.execSQL("""DELETE FROM device_transport_jobs WHERE account_ed=? AND peer_device_id=?
+                    AND local_device_id=? AND job_id=? AND wire_hash=?""", arrayOf(*key, frame.jobId, frame.payload))
+                DeviceTransportEpochStore.markRetiring(db, frame.senderAccount, frame.senderDeviceId, identity.deviceId, frame.sessionId)
+                DeviceTransportEpochStore.reap(db, frame.senderAccount, frame.senderDeviceId, identity.deviceId)
+                db.setTransactionSuccessful()
+                return
+            }
+            val exact = db.query(SimpleSQLiteQuery("""SELECT job_id FROM device_transport_jobs
+                WHERE account_ed=? AND peer_device_id=? AND local_device_id=? AND session_id=?
+                AND counter<? AND substr(wire,212,1)=X'01' ORDER BY counter LIMIT 1""",
+                arrayOf(*key, frame.sessionId, RECEIVE_WINDOW))).use { if (it.moveToFirst()) it.getBlob(0) else null }
+            if (exact != null) {
+                db.execSQL("""UPDATE device_transport_jobs SET next_try_at_ms=0 WHERE account_ed=?
+                    AND peer_device_id=? AND local_device_id=? AND job_id=?""", arrayOf(*key, exact))
+                db.setTransactionSuccessful()
+                return
+            }
+            DeviceChatRepairStore.note(db, old.first, "tx", now)
+            val existing = db.query(SimpleSQLiteQuery("""SELECT replacement FROM device_chat_repairs WHERE account_ed=?
+                AND peer_device_id=? AND local_device_id=? AND job_id=? AND direction='tx'""",
+                arrayOf(*key, frame.jobId))).use { it.moveToFirst() && !it.isNull(0) }
+            if (existing) { db.setTransactionSuccessful(); return }
+            DeviceTransportEpochStore.markRetiring(db, frame.senderAccount, frame.senderDeviceId, identity.deviceId, frame.sessionId)
+            DeviceTransportEpochStore.reap(db, frame.senderAccount, frame.senderDeviceId, identity.deviceId)
+            val body = recover(db, account, old.second, old.third)
+            if (body != null) try {
+                val next = request(frame.recipientAccount, frame.senderAccount, frame.senderDeviceId, identity, now)
+                val replacement = DeviceTransportFrame.randomId()
+                val wrapper = DeviceChatRepairStore.wrap(old.first, body)
+                try {
+                    db.execSQL("""INSERT INTO device_transport_jobs (account_ed,peer_device_id,local_device_id,job_id,
+                        logical_id,session_id,plaintext,created_at_ms) VALUES (?,?,?,?,?,?,?,?)""",
+                        arrayOf(*key, replacement, old.second, next.sessionId, wrapper, now))
+                } finally { wrapper.fill(0) }
+                db.execSQL("""UPDATE device_chat_repairs SET replacement=? WHERE account_ed=? AND peer_device_id=?
+                    AND local_device_id=? AND job_id=? AND direction='tx'""", arrayOf(replacement, *key, frame.jobId))
+            } finally { body.fill(0) }
+            else {
+                val healthyCopy = db.query(SimpleSQLiteQuery("""SELECT 1 FROM device_transport_jobs j
+                    WHERE j.account_ed=? AND j.local_device_id=? AND j.logical_id=? AND NOT EXISTS
+                    (SELECT 1 FROM device_chat_repairs r WHERE r.account_ed=j.account_ed AND
+                     r.peer_device_id=j.peer_device_id AND r.local_device_id=j.local_device_id
+                     AND r.job_id=j.job_id AND r.direction='tx' AND r.replacement IS NULL) LIMIT 1""",
+                    arrayOf(account, identity.deviceId, old.second))).use { it.moveToFirst() }
+                if (!healthyCopy) {
+                    db.execSQL("UPDATE messages SET status=4 WHERE messageId=? AND isSentByMe=1 AND status IN (0,1) AND messageDelivered=0",
+                        arrayOf(old.second))
+                    val linked = db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='linked_chat_messages'").use { it.moveToFirst() }
+                    if (linked) db.execSQL("UPDATE linked_chat_messages SET status=4 WHERE message_id=? AND sent_by_me=1 AND status IN (0,1)",
+                        arrayOf(old.second))
+                }
+            }
+            db.execSQL("""UPDATE device_transport_jobs SET next_try_at_ms=? WHERE account_ed=?
+                AND peer_device_id=? AND local_device_id=? AND job_id=? AND wire_hash=?""",
+                arrayOf(now + 86_400_000, *key, frame.jobId, frame.payload))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
     fun acceptAcknowledgment(frame: DeviceTransportFrame, identity: LocalDeviceIdentity,
                              nowMs: Long = System.currentTimeMillis()) {
         require(frame.version == 2 && frame.kind in listOf(
@@ -553,7 +671,18 @@ internal class DeviceTransportSessionStore(
             )).use { c -> if (c.moveToFirst() && c.getBlob(1).contentEquals(frame.sessionId) &&
                 c.getLong(2) == frame.counter && c.getBlob(3).contentEquals(frame.payload))
                 c.getString(0) else null }
-                ?: throw IllegalArgumentException("Invalid transport acknowledgment")
+            if (logicalId == null) {
+                require(DeviceChatDeliveryStore.alreadySettled(db, frame)) { "Invalid transport acknowledgment" }
+                db.setTransactionSuccessful()
+                return
+            }
+            DeviceChatDeliveryStore.rememberAck(db, frame, logicalId, nowMs)
+            db.execSQL("""DELETE FROM device_transport_jobs WHERE account_ed=? AND peer_device_id=?
+                AND local_device_id=? AND EXISTS (SELECT 1 FROM device_chat_repairs r
+                WHERE r.direction='tx' AND r.account_ed=device_transport_jobs.account_ed
+                AND r.peer_device_id=device_transport_jobs.peer_device_id AND r.local_device_id=device_transport_jobs.local_device_id
+                AND r.job_id=device_transport_jobs.job_id AND r.wire_hash=device_transport_jobs.wire_hash AND r.replacement=?)""",
+                arrayOf(account, frame.senderDeviceId, identity.deviceId, frame.jobId))
             db.execSQL("UPDATE device_transport_sessions SET initial_cipher=NULL " +
                 "WHERE account_ed=? AND peer_device_id=? AND local_device_id=? " +
                 "AND session_id=? AND direction='tx'",
@@ -561,41 +690,29 @@ internal class DeviceTransportSessionStore(
             db.execSQL("DELETE FROM device_transport_jobs WHERE account_ed=? AND " +
                 "peer_device_id=? AND local_device_id=? AND job_id=?",
                 arrayOf(account, frame.senderDeviceId, identity.deviceId, frame.jobId))
-            db.execSQL("UPDATE messages SET status=MAX(status,2),messageDelivered=1 " +
-                "WHERE messageId=? AND isSentByMe=1", arrayOf(logicalId))
+            db.execSQL("UPDATE messages SET status=CASE WHEN status=3 THEN 3 ELSE 2 END,messageDelivered=1 " +
+                "WHERE messageId=? AND isSentByMe=1 AND status<>8", arrayOf(logicalId))
             val linkedTable = db.query(SimpleSQLiteQuery(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND " +
                     "name='linked_chat_messages'"
             )).use { it.moveToFirst() }
             if (linkedTable) {
-                db.execSQL("UPDATE linked_chat_messages SET status=MAX(status,2) " +
-                    "WHERE message_id=? AND sent_by_me=1", arrayOf(logicalId))
+                db.execSQL("UPDATE linked_chat_messages SET status=CASE WHEN status=3 THEN 3 ELSE 2 END " +
+                    "WHERE message_id=? AND sent_by_me=1 AND status<>8", arrayOf(logicalId))
                 db.execSQL("INSERT INTO device_sync_source_changes " +
                     "(topic,object_id,kind,changed_at_ms) " +
                     "VALUES ('messages',?,'receipt',?)",
                     arrayOf(logicalId, nowMs))
             }
             if (frame.kind == DeviceTransportFrame.Kind.ACCOUNT_STORAGE_ACK) {
-                val retired = db.query(SimpleSQLiteQuery(
-                    "SELECT DISTINCT peer_device_id,session_id FROM device_transport_jobs " +
-                        "WHERE account_ed=? AND local_device_id=? AND logical_id=? " +
-                        "AND wire IS NOT NULL AND peer_device_id IN " +
-                        "(SELECT deviceId FROM authorized_devices WHERE accountEd=? " +
-                        "AND (capabilities & 3)=3)",
-                    arrayOf(account, identity.deviceId, logicalId, account))).use { c ->
-                    buildList { while (c.moveToNext()) add(c.getString(0) to c.getBlob(1)) }
-                }
-                for ((cancelledPeer, session) in retired)
-                    DeviceTransportEpochStore.markRetiring(db, frame.senderAccount,
-                        cancelledPeer, identity.deviceId, session)
+                // Assigned counters drain on their own session. Removing one can
+                // strand a recipient's bootstrap or create a permanent window gap.
                 db.execSQL("DELETE FROM device_transport_jobs WHERE account_ed=? " +
-                    "AND local_device_id=? AND logical_id=? AND peer_device_id IN " +
+                    "AND local_device_id=? AND logical_id=? AND wire IS NULL AND counter IS NULL " +
+                    "AND wire_hash IS NULL AND peer_device_id IN " +
                     "(SELECT deviceId FROM authorized_devices WHERE accountEd=? " +
                     "AND (capabilities & 3)=3)",
                     arrayOf(account, identity.deviceId, logicalId, account))
-                for (cancelledPeer in retired.map { it.first }.toSet())
-                    DeviceTransportEpochStore.reap(db, frame.senderAccount,
-                        cancelledPeer, identity.deviceId)
             }
             DeviceTransportEpochStore.reap(db, frame.senderAccount,
                 frame.senderDeviceId, identity.deviceId)

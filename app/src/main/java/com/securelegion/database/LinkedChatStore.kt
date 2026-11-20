@@ -230,8 +230,9 @@ internal class LinkedChatStore(
     }
 
     fun exportReceipt(db: SupportSQLiteDatabase, messageId: String): JSONObject? =
-        db.query(SimpleSQLiteQuery("SELECT status FROM linked_chat_messages " +
-            "WHERE message_id=?", arrayOf(messageId))).use { cursor ->
+        db.query(SimpleSQLiteQuery("SELECT status FROM linked_chat_messages m " +
+            "WHERE message_id=? AND NOT EXISTS (SELECT 1 FROM device_legacy_text_relay r " +
+            "WHERE r.direction='out' AND r.message_id=m.message_id)", arrayOf(messageId))).use { cursor ->
             if (!cursor.moveToFirst() || cursor.getInt(0) !in 0..7) null
             else JSONObject().put("message_id", messageId)
                 .put("status", cursor.getInt(0))

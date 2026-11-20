@@ -12,6 +12,7 @@ import com.securelegion.crypto.RustBridge
 import com.securelegion.database.SecureLegionDatabase
 import com.securelegion.database.DeviceRosterStore
 import com.securelegion.database.DeviceChatOutboundStore
+import com.securelegion.database.DeviceLegacyTextRelay
 import com.securelegion.sync.DeviceSyncMediaFiles
 import com.securelegion.database.entities.Contact
 import com.securelegion.database.entities.Message
@@ -2240,7 +2241,16 @@ class MessageService(private val context: Context) {
         enableReadReceipt: Boolean = true,
         correlationId: String? = null, // For stress test tracing
         onMessageSaved: ((Message) -> Unit)? = null
-    ): Result<Message> = withContactSendChainLock(contactId) { withContext(Dispatchers.IO) {
+    ): Result<Message> = sendTextInternal(contactId, plaintext, replyToMessageId, isEditMessage,
+        selfDestructDurationMs, enableReadReceipt, correlationId, null, onMessageSaved)
+
+    internal suspend fun sendRelayedText(contactId: Long, text: String, intent: DeviceLegacyTextRelay.Intent) =
+        sendTextInternal(contactId, text, null, false, null, true, null, intent, null)
+
+    private suspend fun sendTextInternal(contactId: Long, plaintext: String, replyToMessageId: String?,
+        isEditMessage: Boolean, selfDestructDurationMs: Long?, enableReadReceipt: Boolean, correlationId: String?,
+        relay: DeviceLegacyTextRelay.Intent?, onMessageSaved: ((Message) -> Unit)?): Result<Message> =
+        withContactSendChainLock(contactId) { withContext(Dispatchers.IO) {
         try {
             Log.d(TAG, "Sending message to contact ID: $contactId")
 
@@ -2260,6 +2270,7 @@ class MessageService(private val context: Context) {
             val roster = DeviceRosterStore(database)
             if (contactAccount?.size == 32 &&
                 roster.fetchSignedRoster(contactAccount) != null) {
+                require(relay == null) { "Contact now uses independently authorized devices" }
                 require(!isEditMessage) { "C0 edit control is not available" }
                 val original = replyToMessageId?.let {
                     database.messageDao().getMessageByMessageId(it)
@@ -2291,7 +2302,7 @@ class MessageService(private val context: Context) {
             // PHASE 1.1: STABLE IDENTITY
             // Generate message nonce ONCE (never regenerated on retry)
             // This nonce is stored in DB and reused for all retries/resends
-            val messageNonce = generateMessageNonce()
+            val messageNonce = relay?.nonce ?: generateMessageNonce()
 
             // Generate STABLE messageId using deterministic hash
             // Formula: SHA-256(v1 || conversationId || senderEd25519 || recipientEd25519 || plaintextHash || messageNonce)
@@ -2302,6 +2313,8 @@ class MessageService(private val context: Context) {
                 recipientEd25519Base64 = contact.publicKeyBase64,
                 messageNonce = messageNonce
             )
+            if (relay != null) require(relay.owner == ourPublicKeyBase64 && relay.target == contact.publicKeyBase64 &&
+                relay.id == messageId && !contact.isBlocked && contact.friendshipStatus == "CONFIRMED")
             Log.d(TAG, "Generated deterministic messageId: $messageId (from nonce: $messageNonce)")
 
             // Get key chain for this contact (for progressive ephemeral key evolution)
@@ -2405,7 +2418,7 @@ class MessageService(private val context: Context) {
             // Self-destruct: store as PENDING TTL (start-on-read), not absolute timestamp.
             // iOS parity — timer starts when user opens chat (activatePendingTtls), not when sent.
             // This ensures the sender also sees the timer and their copy disappears in sync.
-            val currentTime = System.currentTimeMillis()
+            val currentTime = relay?.created ?: System.currentTimeMillis()
             val selfDestructTtlSeconds: Double? = selfDestructDurationMs?.let { it / 1000.0 }
             val selfDestructAt: Long? = null // will be set by activatePendingTtls on next chat load
 
@@ -2466,6 +2479,8 @@ class MessageService(private val context: Context) {
             // ATOMIC: Chain key update + message insert in one transaction (prevents CW2 crash window)
             Log.d(TAG, "Saving message to database (atomic with key update)...")
             val savedMessageId = database.withTransaction {
+                if (relay != null) DeviceLegacyTextRelay.recordPrimary(database.openHelper.writableDatabase,
+                    relay, roster, System.currentTimeMillis())
                 database.contactKeyChainDao().updateSendChainKey(
                     contactId = contactId,
                     newSendChainKeyBase64 = evolvedKeyBase64,
@@ -4646,6 +4661,15 @@ class MessageService(private val context: Context) {
 
             Log.i(TAG, "User-triggered immediate retry for message ${message.messageId} (id=$messageId)")
 
+            if (message.messageId.startsWith("dev_")) {
+                val sql = database.openHelper.writableDatabase
+                val exists = sql.query(androidx.sqlite.db.SimpleSQLiteQuery(
+                    "SELECT 1 FROM device_transport_jobs WHERE logical_id=? LIMIT 1",
+                    arrayOf(message.messageId))).use { it.moveToFirst() }
+                if (!exists) return@withContext Result.failure(IllegalStateException("No pending device delivery"))
+                sql.execSQL("UPDATE device_transport_jobs SET next_try_at_ms=0 WHERE logical_id=?", arrayOf(message.messageId))
+                return@withContext Result.success(Unit)
+            }
             // Reset status to PING_SENT to allow retry
             database.messageDao().updateMessageStatus(messageId, com.securelegion.database.entities.Message.STATUS_PING_SENT)
 

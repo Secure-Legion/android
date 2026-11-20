@@ -1,0 +1,65 @@
+iOS implementation against Android build 52
+
+Start from TestFlight build 56 (c491102). Implement the shared wire contract
+in PROTOCOL.txt and run PUBLIC-VECTOR.json through the Swift parser first.
+
+1. In SecureTunnel/PacketTunnelProvider.swift, retain a bounded connection
+   token for incoming C0 DATA and SESSION_REQUEST. Read the optional offer
+   after the complete original C0 record. Pass the exact bytes, signature
+   and token to the authorized receiver. Support a single bounded reply on
+   that stream. In Secure/VPNManager.swift and the app-side Arti path, write
+   the signed offer and read the bounded response. Verify every inline
+   response exactly as a reverse-path response. An older Android sender
+   writes one record and closes.
+
+2. In Shared/Protocol/DeviceTransportStore.swift, fix nextReadyDraft so the
+   window predicate is applied before ordering and limiting the result. A
+   full window on one device must let another ready device progress. Keep
+   already assigned sibling wires and their sessions after an account ACK.
+   Keep unconfirmed bootstraps inside DATA until an exact ACK from that
+   device. Rate-limit SESSION_REQUEST for a peer with pending work.
+
+3. In Secure/Services/DeviceTransportRuntime.swift, enqueue the exact signed
+   receipt in the same transaction as the application payload. Return it
+   before preparing unrelated drafts. Give queued ACKs and interactive DATA
+   separate capacity from enrollment, roster, group and bulk history. A
+   committed receipt must still be retryable after a failed send or restart.
+   Classify C0 by its inner kind. Build 56 sends all C0 into two control
+   slots. The paired capture recorded local waits up to 196.650 seconds.
+
+4. In Shared/Protocol/InboxWatcher.swift replace delete-before-deliver with
+   durable claim, commit and removal. A suspended or locked app may only
+   acknowledge content its authorized database has actually committed. Spool
+   encrypted pending frames with deduplication and bounds while keys are
+   unavailable. Replay a matching existing committed receipt when permitted
+   by the lock policy. Publish UI changes after commit, including with the
+   conversation already open. Record receive, commit and ACK attempt times.
+
+5. Implement BOOTSTRAP_NEEDED and the encrypted 0x72 repair envelope as
+   described in PROTOCOL.txt. Persist the signed evidence across suspension.
+   Preserve the original visible ID and the new outer job's receipt. An
+   already committed or expired message needs explicit handling.
+
+6. Add legacy_dm_text_relay_v1 on authenticated own-device HELLO and PUSH.
+   An iPhone primary can forward a linked desktop's text to a pre-sync
+   contact using the existing legacy sender. Commit the intent ID together
+   with that one outgoing legacy message. An iPhone in the linked role can
+   queue its own text while its primary is offline. Preserve the existing
+   legacy wire and receipt for Android 36 and iOS 35 contacts.
+
+Acceptance on an iPhone and an Android 52 device
+
+* Send ten warm-session texts in each direction with both chats open.
+  Observe one visible row per event, zero fresh handshakes, and verified
+  receipt updates without leaving the chat.
+* Suspend and lock the iPhone, inject a duplicate while suspended, then
+  unlock. A staged frame must stay pending until commit. Kill the app
+  between commit and ACK dispatch and verify eventual delivery once.
+* Hold two roster dials open. Unrelated DATA, receive processing and an ACK
+  must progress before those dials return.
+* Drop the bootstrap for one device, let another store its sibling copy,
+  then exercise exact bootstrap replay and the signed recovery fixture.
+  An unsigned negative, wrong device, wrong wire hash or expired body fails.
+* Test a build 56 C0 peer and a truly pre-sync peer separately. Verify
+  reverse-path ACK fallback on build 56, and legacy direct delivery for the
+  pre-sync contact. Test the relay with the primary offline and then online.
