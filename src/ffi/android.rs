@@ -1669,6 +1669,46 @@ pub extern "C" fn Java_com_securelegion_crypto_RustBridge_stopDeviceOnionListene
     crate::network::arti::stop_device_listener();
 }
 
+#[no_mangle]
+pub extern "C" fn Java_com_securelegion_crypto_RustBridge_pollDeviceChatFrame(
+    mut env: JNIEnv, _class: JClass,
+) -> jbyteArray {
+    catch_panic!(env, {
+        crate::network::arti::device_chat_stream::poll().and_then(|packet|
+            env.byte_array_from_slice(&packet).ok()).map(|a| a.into_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }, std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "C" fn Java_com_securelegion_crypto_RustBridge_replyDeviceChatFrame(
+    mut env: JNIEnv, _class: JClass, handle: jlong, reply: JByteArray,
+) -> jboolean {
+    catch_panic!(env, {
+        let Ok(bytes) = env.convert_byte_array(reply) else { return JNI_FALSE };
+        if GLOBAL_RUNTIME.block_on(crate::network::arti::device_chat_stream::reply(
+            handle as u64, &bytes)) { JNI_TRUE } else { JNI_FALSE }
+    }, JNI_FALSE)
+}
+
+#[no_mangle]
+pub extern "C" fn Java_com_securelegion_crypto_RustBridge_sendDeviceChatFrame(
+    mut env: JNIEnv, _class: JClass, onion: JString, wire: JByteArray, signature: JByteArray,
+) -> jbyteArray {
+    catch_panic!(env, {
+        let Ok(address) = env.get_string(&onion) else { return std::ptr::null_mut() };
+        let address: String = address.into();
+        let host = address.strip_suffix(".onion").unwrap_or("");
+        let Ok(bytes) = env.convert_byte_array(wire) else { return std::ptr::null_mut() };
+        let Ok(offer) = env.convert_byte_array(signature) else { return std::ptr::null_mut() };
+        if host.len() != 56 || !host.bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b)) ||
+            !valid_device_outbound_frame(&bytes) { return std::ptr::null_mut(); }
+        GLOBAL_RUNTIME.block_on(crate::network::arti::device_chat_stream::send(&address, &bytes, &offer))
+            .ok().and_then(|reply| env.byte_array_from_slice(&reply).ok())
+            .map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+    }, std::ptr::null_mut())
+}
+
 fn valid_device_outbound_frame(bytes: &[u8]) -> bool {
     const C0_MAX: usize = 211 + 5 * 1024 * 1024 + 2048 + 64;
     if bytes.len() < 6 || bytes.len() > C0_MAX { return false; }
