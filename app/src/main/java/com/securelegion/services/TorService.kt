@@ -63,6 +63,7 @@ import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.min
 
 internal const val SYNC_WIRE_PREFIX_SIZE = 1 + 32
@@ -111,6 +112,8 @@ class TorService : Service() {
 
     // Reconnection state
     private var isReconnecting = false
+    private var deviceRosterRuntime: DeviceRosterRuntime? = null
+    private val contactRosterInFlight = AtomicInteger(0)
 
     // Transport gate (blocks all Tor operations during network switch)
     private lateinit var gate: TransportGate
@@ -441,9 +444,7 @@ class TorService : Service() {
         bootstrapWatchdogJob = serviceScope.launch {
             // Use longer timeout when bridges are configured — bridge transports
             // add significant overhead (especially on slow connections like 500kbps in Iran)
-            val torSettings = getSharedPreferences("tor_settings", MODE_PRIVATE)
-            val bridgeType = torSettings.getString("bridge_type", "none") ?: "none"
-            val usingBridges = bridgeType != "none"
+            val bridgesEnabled = RustBridge.activeArtiBridgesEnabled()
             // First-time detection: check for cached consensus files (not KeyManager, which is
             // already initialized by the time Tor starts after account creation)
             val torDataDir = java.io.File(dataDir, "app_TorService/data")
@@ -451,20 +452,20 @@ class TorService : Service() {
                     && !torDataDir.resolve("cached-consensus").exists()
                     && !torDataDir.resolve("state").exists()
             val stallTimeoutMs = when {
-                usingBridges -> 180_000L  // 3 min with bridges
+                bridgesEnabled == true -> 180_000L  // 3 min with bridges
                 isFirstTime -> 120_000L   // 2 min for first-time users (no consensus cache)
                 else -> 60_000L           // 1 min for returning users
             }
             // Hard cap: total bootstrap time before forced restart, regardless of slow progress.
             // Prevents indefinite bootstrap when Tor gains 1% every ~50s (resetting the stall timer).
             val totalBootstrapCapMs = when {
-                usingBridges -> 360_000L  // 6 min total with bridges
+                bridgesEnabled == true -> 360_000L  // 6 min total with bridges
                 isFirstTime -> 240_000L   // 4 min total for first-time
                 else -> 180_000L          // 3 min total for returning users
             }
             val bootstrapStartedMs = SystemClock.elapsedRealtime()
 
-            Log.i(TAG, "Bootstrap watchdog: stallTimeout=${stallTimeoutMs / 1000}s, totalCap=${totalBootstrapCapMs / 1000}s, bridges=$bridgeType, firstTime=$isFirstTime")
+            Log.i(TAG, "Bootstrap watchdog: stallTimeout=${stallTimeoutMs / 1000}s, totalCap=${totalBootstrapCapMs / 1000}s, bridges=$bridgesEnabled, firstTime=$isFirstTime")
 
             while (torState == TorState.STARTING || torState == TorState.BOOTSTRAPPING) {
                 kotlinx.coroutines.delay(5000) // Check every 5 seconds
@@ -474,7 +475,7 @@ class TorService : Service() {
                 // Hard cap: if total bootstrap time exceeds limit, force restart
                 val totalElapsedMs = now - bootstrapStartedMs
                 if (totalElapsedMs > totalBootstrapCapMs) {
-                    Log.w(TAG, "WATCHDOG total bootstrap time exceeded ${totalBootstrapCapMs / 1000}s (elapsed ${totalElapsedMs / 1000}s, at $bootstrapPercent%, bridges=$bridgeType, firstTime=$isFirstTime) — forcing restart")
+                    Log.w(TAG, "WATCHDOG total bootstrap time exceeded ${totalBootstrapCapMs / 1000}s (elapsed ${totalElapsedMs / 1000}s, at $bootstrapPercent%, bridges=$bridgesEnabled, firstTime=$isFirstTime) — forcing restart")
                     consecutiveBootstrapFailures++
                     restartTor("bootstrap total time exceeded at $bootstrapPercent%")
                     return@launch
@@ -507,7 +508,7 @@ class TorService : Service() {
                         }
                     }
 
-                    Log.w(TAG, "WATCHDOG restarting Tor: no progress for ${stalledMs / 1000}s, stuck at $bootstrapPercent%, stallTimeout=${stallTimeoutMs / 1000}s, totalElapsed=${totalElapsedMs / 1000}s, bridges=$bridgeType, firstTime=$isFirstTime")
+                    Log.w(TAG, "WATCHDOG restarting Tor: no progress for ${stalledMs / 1000}s, stuck at $bootstrapPercent%, stallTimeout=${stallTimeoutMs / 1000}s, totalElapsed=${totalElapsedMs / 1000}s, bridges=$bridgesEnabled, firstTime=$isFirstTime")
                     consecutiveBootstrapFailures++
                     restartTor("bootstrap stalled at $bootstrapPercent%")
                     return@launch
@@ -549,6 +550,11 @@ class TorService : Service() {
         // Start services ONCE (latch prevents repeated resets)
         Log.w(TAG, "Calling ensureStartedOnce() to start listeners...")
         ensureStartedOnce()
+
+        // Independent-device roster exchange is activated only for an unlocked,
+        // signed-roster-authorized installation. Its own loop stops on lock.
+        if (deviceRosterRuntime == null) deviceRosterRuntime = DeviceRosterRuntime(this)
+        deviceRosterRuntime?.start(serviceScope)
 
         // Converge any offline friend-request phases now that Tor is ready.
         triggerFriendRequestRetryConvergence("tor_ready")
@@ -633,19 +639,6 @@ class TorService : Service() {
 
         // Bootstrap complete - release bootstrap wake lock
         releaseWakeLock("tor_ready")
-    }
-
-    /**
-     * Post-bootstrap verification: check if bridges are actually in use.
-     * With Arti, there's no ControlSocket to query — bridges not yet supported.
-     */
-    private fun verifyBridgeUsage() {
-        val torSettings = getSharedPreferences("tor_settings", MODE_PRIVATE)
-        val bridgeType = torSettings.getString("bridge_type", "none") ?: "none"
-        if (bridgeType == "none") return
-
-        // Arti: bridge verification not available (no control protocol)
-        Log.w(TAG, "Bridge verify: Arti does not support bridge verification yet (type=$bridgeType)")
     }
 
     /**
@@ -1050,19 +1043,17 @@ class TorService : Service() {
     private fun startFastRetryLoop() {
         fastRetryJob?.cancel()
         fastRetryJob = serviceScope.launch(Dispatchers.IO) {
-            val torSettings = getSharedPreferences("tor_settings", MODE_PRIVATE)
-            val bridgeType = torSettings.getString("bridge_type", "none") ?: "none"
-            val usingBridges = bridgeType != "none"
-            val intervalMs = if (usingBridges) 30_000L else 90_000L
+            val bridgesEnabled = RustBridge.activeArtiBridgesEnabled()
+            val intervalMs = if (bridgesEnabled == true) 30_000L else 90_000L
 
             // Promoted from Log.i → Log.w because R8's bundled -assumenosideeffects rule
             // strips Log.i during shrinking even with -dontoptimize. Log.w survives, giving
             // us release-build visibility into whether the loop is running. Revert these
             // promotions to Log.i once we've diagnosed the stuck-backlog flow.
-            Log.w(TAG, "Starting fast retry loop (interval=${intervalMs}ms, bridges=$usingBridges)")
+            Log.w(TAG, "Starting fast retry loop (interval=${intervalMs}ms, bridges=$bridgesEnabled)")
 
             // Initial delay — let Tor stabilize after startup
-            kotlinx.coroutines.delay(if (usingBridges) 15_000L else 5_000L)
+            kotlinx.coroutines.delay(if (bridgesEnabled == true) 15_000L else 5_000L)
 
             while (isActive && torState != TorState.OFF && torState != TorState.STOPPING) {
                 try {
@@ -1635,8 +1626,7 @@ class TorService : Service() {
         private const val RESTART_REQUEST_CODE = 1001
         private const val CHANNEL_ID = "tor_service_channel"
         private const val CHANNEL_NAME = "Tor Hidden Service"
-        private const val AUTH_CHANNEL_ID = "message_auth_channel_v2" // Changed to v2 to recreate with sound
-        private const val AUTH_CHANNEL_NAME = "Friend Requests & Messages"
+        private const val AUTH_CHANNEL_ID = DirectMessageNotifications.CHANNEL_ID
 
         // Network stabilization window - wait after network change before listener rebind
         private const val NETWORK_STABILIZATION_WINDOW_MS = 45_000L // 45 seconds
@@ -2987,18 +2977,8 @@ class TorService : Service() {
         // Initialize Tor in BACKGROUND THREAD to avoid ANR
         Thread {
             try {
-                // Check if this is a restart due to bridge configuration change
-                val prefs = getSharedPreferences("tor_settings", MODE_PRIVATE)
-                val bridgeConfigChanged = prefs.getBoolean("bridge_config_changed", false)
-
-                if (bridgeConfigChanged) {
-                    Log.i(TAG, "Bridge configuration changed - forcing Tor re-initialization")
-                    prefs.edit().putBoolean("bridge_config_changed", false).apply()
-                    // Force re-initialization even if Tor was previously initialized
-                }
-
-                if (!torManager.isInitialized() || bridgeConfigChanged) {
-                    Log.d(TAG, "Tor not initialized (or bridge config changed), initializing now...")
+                if (!torManager.isInitialized()) {
+                    Log.d(TAG, "Tor not initialized, initializing now...")
                     torManager.initializeAsync { success, onionAddress ->
                         if (success && onionAddress != null) {
                             Log.i(TAG, "Tor initialized successfully")
@@ -3340,6 +3320,22 @@ class TorService : Service() {
      * The native call parks one IO thread for up to 60 seconds and is explicitly woken on shutdown.
      */
     private fun startInboundEventPoller() {
+        if (pollerJobs["ContactRoster"]?.isActive != true) {
+            launchPoller("ContactRoster", intervalMs = 250L) {
+                val frame = RustBridge.pollContactRosterFrame() ?: return@launchPoller
+                if (contactRosterInFlight.incrementAndGet() > 16) {
+                    contactRosterInFlight.decrementAndGet()
+                    return@launchPoller
+                }
+                serviceScope.launch(Dispatchers.IO) {
+                    try { handleContactRosterFrame(frame) }
+                    catch (error: Exception) {
+                        Log.w(TAG, "Contact roster dispatch rejected: ${error.message}")
+                    }
+                    finally { contactRosterInFlight.decrementAndGet() }
+                }
+            }
+        }
         if (pollerJobs["Inbound"]?.isActive == true) return
         pollerJobs["Inbound"] = pollerScope.launch {
             Log.i(TAG, "Unified inbound event poller started")
@@ -3390,6 +3386,50 @@ class TorService : Service() {
         }
     }
 
+    private fun handleContactRosterFrame(frame: ByteArray) {
+        if (!com.securelegion.sync.DeviceRosterExchange.isStructurallyValid(frame) ||
+            !com.securelegion.utils.SessionManager.isUnlocked(this)) return
+        val keyManager = KeyManager.getInstance(this)
+        if (!keyManager.isInitialized()) return
+        val account = keyManager.getSigningPublicKey()
+        val identity = com.securelegion.crypto.LocalDeviceIdentity.loadExisting(this)
+        try {
+            val databaseKey = keyManager.getDatabasePassphrase()
+            val database = try {
+                com.securelegion.database.SecureLegionDatabase.getInstance(this, databaseKey)
+            } finally { databaseKey.fill(0) }
+            val roster = com.securelegion.database.DeviceRosterStore(database)
+            if (!roster.isLocalAuthorized(account, identity.deviceId, 0x02)) return
+            val exchange = com.securelegion.sync.DeviceRosterExchange(database, roster)
+            when (frame[0].toInt() and 255) {
+                0xA4 -> {
+                    val owner = frame.copyOfRange(11, 43)
+                    val reply = exchange.acceptUpdate(frame, account, identity)
+                    if (reply != null &&
+                        com.securelegion.utils.SessionManager.isUnlocked(this) &&
+                        keyManager.isInitialized() &&
+                        keyManager.getSigningPublicKey().contentEquals(account) &&
+                        exchange.canSendReply(account, identity.deviceId, reply)) {
+                        RustBridge.sendDeviceOnionFrame(reply.onion, reply.wire)
+                    }
+                    if (!owner.contentEquals(account)) {
+                        for (item in exchange.contactBootstraps(account,
+                                reconnect = true, targetAccount = owner)) {
+                            if (!com.securelegion.utils.SessionManager.isUnlocked(this) ||
+                                !keyManager.isInitialized() ||
+                                !keyManager.getSigningPublicKey().contentEquals(account) ||
+                                !exchange.canSendBootstrap(account, identity.deviceId, item)) break
+                            RustBridge.sendContactRosterFrame(item.onion, item.wire)
+                        }
+                    }
+                }
+                0xA5 -> exchange.acceptAcknowledgment(frame, account)
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "Contact roster frame rejected: ${error.message}")
+        } finally { identity.close() }
+    }
+
     private fun processIncomingAckEvent(ackBytes: ByteArray) {
         val ackJson = RustBridge.decryptAndStoreAckFromListener(ackBytes)
         if (ackJson == null) {
@@ -3434,6 +3474,7 @@ class TorService : Service() {
                             "FriendRequest" -> startFriendRequestPoller()
                             "Pong" -> startPongPoller()
                             "ACK" -> startAckPoller()
+                            "ContactRoster" -> startInboundEventPoller()
                             "SessionCleanup" -> startSessionCleanup()
                         }
                     }
@@ -6549,6 +6590,14 @@ class TorService : Service() {
 
     private fun handleIncomingMessageBlob(encryptedMessageWire: ByteArray, incomingConnectionId: Long = -1L) {
         try {
+            // Device enrollment and own-device sync have separate authentication and dispatch.
+            // Until those handlers are enabled, reject the namespace before legacy parsing.
+            if (encryptedMessageWire.isNotEmpty() &&
+                OwnDeviceSyncPolicy.isReservedNetworkType(encryptedMessageWire[0].toInt() and 0xFF)
+            ) {
+                Log.w(TAG, "Reserved device protocol frame rejected by legacy message path")
+                return
+            }
             // Wire format: [Type byte][Sender X25519 - 32 bytes][Encrypted Message]
             // Type byte is kept by Rust listener (not stripped) to prevent offset mismatch
 
@@ -7964,7 +8013,8 @@ class TorService : Service() {
                                        messageType != com.securelegion.database.entities.Message.MESSAGE_TYPE_REACTION
                     if (isNotifiable) {
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            showMessageNotification(contact.nickname ?: contact.displayName, messageContent, contact.id)
+                            DirectMessageNotifications.showPrimary(this@TorService, messageId, contact.id,
+                                contact.nickname ?: contact.displayName, messageContent)
                         }
                     }
                 } catch (e: Exception) {
@@ -8364,7 +8414,7 @@ class TorService : Service() {
             0
         }
 
-        // Per-message notifications (see showMessageNotification + DownloadMessageService
+        // Per-message notifications (see DirectMessageNotifications and DownloadMessageService
         // success notifications) already cover the "you have unread messages" case —
         // posting a separate "You have N pending messages" summary at id 999 duplicated
         // them and read as redundant noise. We still cancel the legacy id here so any
@@ -8608,7 +8658,8 @@ class TorService : Service() {
 
                 // Show notification on main thread
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    showMessageNotification(contact.nickname ?: contact.displayName, messageText, contact.id)
+                    DirectMessageNotifications.showPrimary(this@TorService, deterministicMessageId, contact.id,
+                        contact.nickname ?: contact.displayName, messageText)
                 }
 
                 // Send read receipt if required
@@ -8646,96 +8697,6 @@ class TorService : Service() {
         }.start()
     }
 
-    /**
-     * Show notification for received message with preview and actions
-     */
-    private fun showMessageNotification(senderName: String, messageText: String, contactId: Long) {
-        // Skip LockActivity if no password is set or app is already unlocked.
-        val isUnlocked = com.securelegion.utils.SessionManager.isUnlocked(this)
-        val hasPassword = try {
-            KeyManager.getInstance(this).isDevicePasswordSet()
-        } catch (_: Exception) { false }
-        val needsLock = !isUnlocked && hasPassword
-
-        val openChatIntent = if (!needsLock) {
-            Intent(this, ChatActivity::class.java).apply {
-                putExtra(ChatActivity.EXTRA_CONTACT_ID, contactId)
-                putExtra(ChatActivity.EXTRA_CONTACT_NAME, senderName)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-        } else {
-            Intent(this, LockActivity::class.java).apply {
-                putExtra("TARGET_ACTIVITY", "ChatActivity")
-                putExtra(ChatActivity.EXTRA_CONTACT_ID, contactId)
-                putExtra(ChatActivity.EXTRA_CONTACT_NAME, senderName)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-        }
-        val openChatPendingIntent = PendingIntent.getActivity(
-            this,
-            contactId.toInt(),
-            openChatIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        val replyIntent = if (!needsLock) {
-            Intent(this, ChatActivity::class.java).apply {
-                putExtra(ChatActivity.EXTRA_CONTACT_ID, contactId)
-                putExtra(ChatActivity.EXTRA_CONTACT_NAME, senderName)
-                putExtra("FOCUS_INPUT", true)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-        } else {
-            Intent(this, LockActivity::class.java).apply {
-                putExtra("TARGET_ACTIVITY", "ChatActivity")
-                putExtra(ChatActivity.EXTRA_CONTACT_ID, contactId)
-                putExtra(ChatActivity.EXTRA_CONTACT_NAME, senderName)
-                putExtra("FOCUS_INPUT", true)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-        }
-        val replyPendingIntent = PendingIntent.getActivity(
-            this,
-            (contactId + 10000).toInt(),
-            replyIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        // Privacy-first: only show message content if user explicitly enabled it
-        // Default is OFF — notifications show "New message" to protect content on lock screen
-        val notifPrefs = getSharedPreferences("notifications_prefs", android.content.Context.MODE_PRIVATE)
-        val showContent = notifPrefs.getBoolean("message_content_enabled", false)
-
-        val displayText = if (showContent) {
-            if (messageText.length > 100) messageText.take(100) + "..." else messageText
-        } else {
-            "New message"
-        }
-
-        // Use unique notification ID per MESSAGE (not per contact)
-        // Each message gets its own notification that can be dismissed independently
-        // Use current time millis to ensure uniqueness
-        val messageNotificationId = (System.currentTimeMillis() % 100000).toInt() + 10000
-
-        // Build notification
-        val notification = NotificationCompat.Builder(this, AUTH_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_shield)
-            .setContentTitle(senderName)
-            .setContentText(displayText)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setAutoCancel(true)
-            .setContentIntent(openChatPendingIntent)
-            .addAction(R.drawable.ic_send, "Reply", replyPendingIntent)
-            .setGroup("MESSAGES_${contactId}") // Group messages by contact
-            .build()
-
-        // Show notification - each message gets unique ID
-        val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager.notify(messageNotificationId, notification)
-
-        Log.i(TAG, "Message notification shown for $senderName (unique ID: $messageNotificationId)")
-    }
 
     /**
      * Central predicate + side-effects for a batch of applied CRDT ops.
@@ -8966,24 +8927,6 @@ class TorService : Service() {
                 enableVibration(false)
             }
 
-            // Message authentication channel (high priority)
-            val authChannel = NotificationChannel(
-                AUTH_CHANNEL_ID,
-                AUTH_CHANNEL_NAME,
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Friend requests and message approvals"
-                setShowBadge(true)
-                enableVibration(true)
-                enableLights(true)
-                setSound(
-                    android.provider.Settings.System.DEFAULT_NOTIFICATION_URI,
-                    android.media.AudioAttributes.Builder()
-                        .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
-                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-            }
 
             // Badge channel (for app icon badge with unread count)
             val badgeChannel = NotificationChannel(
@@ -8997,7 +8940,6 @@ class TorService : Service() {
 
             val notificationManager = getSystemService(NotificationManager::class.java)
             notificationManager.createNotificationChannel(serviceChannel)
-            notificationManager.createNotificationChannel(authChannel)
             notificationManager.createNotificationChannel(badgeChannel)
         }
     }
@@ -10127,6 +10069,8 @@ class TorService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        deviceRosterRuntime?.stop()
+        deviceRosterRuntime = null
         Log.d(TAG, "TorService destroyed")
 
         running = false

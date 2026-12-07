@@ -126,6 +126,32 @@
             </LinearLayout>
 
             <TextView
+                android:id="@+id/copyHistoryButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="24dp"
+                android:background="@drawable/device_card_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:padding="18dp"
+                android:text="Copy history over Wi-Fi"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/receiveHistoryButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="24dp"
+                android:background="@drawable/device_card_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:padding="18dp"
+                android:text="Receive history over Wi-Fi"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp" />
+
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="THIS DEVICE"
@@ -197,7 +223,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="online"
+                            android:text="Authorized on this device"
                             android:textSize="13sp"
                             android:textColor="#10B981"
                             android:fontFamily="@font/poppins_medium" />
@@ -245,7 +271,15 @@
 
             </LinearLayout>
 
+            <LinearLayout
+                android:id="@+id/otherDevicesContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:layout_marginTop="12dp" />
+
             <TextView
+                android:id="@+id/noOtherDevicesText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="No other devices are currently linked."

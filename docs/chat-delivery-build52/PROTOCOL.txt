@@ -1,0 +1,166 @@
+Android build 52 | Direct messages, storage receipts and legacy text relay
+
+Implement this contract on iOS and desktop. Android's starting revision was
+51e9f3b (build 51). The new database version is 70. All byte offsets below are
+zero-based. Integers in binary records are unsigned big-endian. All signatures
+use Ed25519, with a single zero byte where NUL is specified.
+
+1. Offer a reply on the existing Tor stream
+
+Send the usual four-byte length and the exact signed C0v2 frame. For
+SESSION_REQUEST (1) and DATA (3) only, append a second length-prefixed record.
+
+    uint32(68) | ASCII "C0R1" | sig64
+    sig64 = sign(sender_device_key, ASCII "Secure-C0-inline-repair-v1"
+                 | NUL | SHA256(complete signed C0 frame))
+
+The digest includes the C0 type byte and its signature. It excludes the
+four-byte stream length. Flush the records in that order. The offer applies
+to this one frame and can be used on an existing session. Android allows
+one second to read an offer, up to eight seconds for an inline response after
+writing DATA, and keeps at most 32 reply handles for up to twelve seconds.
+A missing, malformed or unverifiable offer selects the ordinary reverse path.
+The first record remains valid on its own. An older C0 peer can close after
+reading that record and return the existing signed response on another stream.
+
+The response is one ordinary length-prefixed signed C0 frame. Its maximum
+size is 1,875 bytes. Verify the peer against the current roster, its device
+signature, the reversed endpoint accounts and devices, the session, counter
+and job. REQUEST may return PREKEY (2). DATA may return DEVICE_STORAGE_ACK
+(4), ACCOUNT_STORAGE_ACK (7), or BOOTSTRAP_NEEDED (8). Each DATA response has
+a 32-byte payload equal to SHA256 of the exact signed DATA it answers.
+Only the two storage ACKs can mark a message delivered.
+
+2. Commit, retry and reuse sessions
+
+Persist one active sending session per device pair and direction. A first
+exchange obtains a prekey. A warm send carries the application bytes in DATA
+immediately. While the intended recipient has yet to prove initialization,
+include the existing 1,600-byte bootstrap inside DATA with the flag set to 1.
+An authenticated exact receipt from that same peer and session clears it.
+Keep the initial counter below 16 until confirmed. Limit the distance from
+the oldest outstanding counter to less than 16 when assigning new counters.
+Choose the oldest eligible draft across devices.
+
+On receive, validate and decrypt, then store the message, ratchet changes,
+exact signed receipt and outgoing receipt work in one transaction. A duplicate
+with the same exact hash reuses the cached receipt. A conflicting hash must
+fail. Try the verified offered stream first. If the stream closes, authorization
+changes or the app restarts, recheck the endpoint and send the cached receipt
+on a separate priority worker. Android retries failed reverse writes with
+backoff capped at two minutes for up to 24 hours. A later exact DATA retry
+can requeue the canonical receipt. There is no receipt for a receipt.
+
+A device receipt proves storage at that device. An account receipt also
+transfers responsibility for catch-up to a currently authorized CHAT|SYNC
+endpoint. An account receipt may cancel covered, unassigned sibling drafts.
+Drain already sealed sibling packets on their existing sessions. Their
+counters and possible bootstraps still matter. A successful dial, write, or
+file staged for later decryption leaves the UI waiting for a storage ACK.
+
+3. Recover an upgraded sender's already-sealed, uninitializable message
+
+An upgraded receiver may return kind 8 only over a verified C0R1 offer, after
+authenticating DATA, checking the ciphertext counter and finding that exact
+receive session still in prekey state with the bootstrap flag clear. Persist
+the original author's account and device, recipient device, job, session,
+counter and exact wire hash before signing. Android limits notices to one
+per job per two seconds and one per peer per 100 ms. Kind 8 uses the normal
+C0v2 signing domain, swapped endpoints and the original session/counter/job.
+It requests repair and carries no proof of delivery.
+
+The sender verifies the negative against a still-pending exact job. Prefer
+replaying an available original bootstrap-bearing wire for that session.
+A valid existing account commitment can settle a covered sibling obligation.
+Otherwise retire only the affected sending session, keep the old exact job,
+and recover eligible original content from the sender's protected history.
+Queue a new DATA job in a fresh session for that peer. Its encrypted
+application plaintext has the following layout.
+
+    offset    length    value
+       0           1    0x72
+       1          32    original job ID
+      33          32    original session ID
+      65           8    original DATA counter
+      73          32    SHA256 of the original complete signed DATA
+     105          32    SHA256 of the original application plaintext
+     137     remaining  complete original application plaintext
+
+Require an exact match to the saved receiver authorization, the same certified
+author, a different outer job and session, the content digest, the original
+TTL, and the supported application envelope. Derive the visible message ID
+from the original author's account, device and ORIGINAL job. Persist the
+replacement mapping and digest in the commit. If the original also arrives,
+check the digest and apply the logical event once. The storage ACK for repair
+binds the new encrypted wire. Only that verified result can settle the
+original through this mapping. Retries of either wire cannot duplicate the
+UI row. Reusing an old job ID with a different encrypted frame violates the
+existing replay checks.
+
+Android reconstructs unchanged local text, image, voice and sticker rows
+when their content and identity can be recovered. Expired or changed history
+and unreconstructible envelopes such as an old quoted reply require explicit
+handling. Keep the original job, expose an unresolved send if all paths have
+failed, and preserve the existing account and ratchets. An ordinary timeout
+does not authorize repair or a switch to a legacy protocol.
+
+4. Linked sender to a contact on a pre-sync phone
+
+Android 36 and iOS 35 used the original messaging onion and legacy receipt.
+Modern primary devices retain that route for a contact that never advertised
+a roster. Keep a signed roster pinned even if the peer later becomes unreachable.
+
+Build 52 adds legacy_dm_text_relay_v1 to the authenticated own-device B6/B7
+HELLO capability list. The relay covers ordinary text. Both devices must have
+CHAT|SYNC and the destination must be the account primary in the signed
+roster. A linked sender persists the visible text and its intent together.
+Exclude a pending relay projection from ordinary history seeds and receipt
+publishing. The primary creates the authoritative legacy row before reporting
+acceptance. Importing a queued projection first can block that send.
+When the primary is offline, the item stays queued. Send this authenticated
+inner PUSH payload only after the primary advertises support.
+
+    {"topic":"legacy_dm_text_relay_v1","op":"send","message_id":"...",
+     "target":"padded standard Base64 of contact Ed25519 public key",
+     "nonce":"signed int64 in decimal","created_ms":123,"text":"..."}
+
+Use a random signed 64-bit nonce. For this bridge the message ID is the
+first 32 characters of standard Base64(SHA256(UTF8(input))). Let A be the
+owner's account public key in padded standard Base64 and B the target's.
+Let C be the two strings sorted lexicographically and joined with one "|".
+Let H be lowercase hex SHA256 of the UTF-8 text. The input is exactly
+
+    v1||C||A||B||H||nonce
+
+Substitute the actual C, A, B, H and signed decimal nonce. Preserve the
+original created_ms on the visible row at both ends. The primary validates
+the author, target, ID, accepted contact, block state, size and freshness.
+Persist idempotency evidence in the same transaction as the legacy outbox
+message and ratchet advance. A retry returns the recorded state. It cannot
+send a second legacy message. Return the state to the linked sender on the
+authenticated own-device PUSH channel.
+
+    {"topic":"legacy_dm_text_relay_v1","op":"state","message_id":"...","status":1}
+
+Status 1 means accepted at the primary, 2 means delivered by the legacy
+contact, 3 means read, and 8 means expired or removed. A primary acceptance
+alone cannot mark delivery. A text is limited to 65,536 UTF-8 bytes. The
+intent expires after seven days with five minutes of future clock tolerance.
+Linked senders use the modern per-device path for contacts with rosters.
+The new primary relay currently supports text, while C0 supports media.
+
+Reference implementation
+
+Android app source under app/src/main/java/com/securelegion
+  sync/DeviceTransportFrame.kt and sync/DeviceSyncLivePublisher.kt
+  database/DeviceTransportSessionStore.kt, DeviceChatDeliveryStore.kt,
+  DeviceChatRepairStore.kt, DeviceLegacyTextRelay.kt and DeviceChatOutboundStore.kt
+  services/DeviceChatTransportRuntime.kt, DeviceRosterRuntime.kt and MessageService.kt
+Native stream and framing
+  securelegion-crypto/src/network/device_chat_stream.rs and device_chat_records.rs
+  secure-legion-core/src/ffi/android.rs
+Cross-platform fixture
+  PUBLIC-VECTOR.json contains on-emulator signatures, original DATA, signed
+  negative, plaintext repair wrapper, replacement DATA and committed ACK.
+  All identities are ephemeral test fixtures. The file contains public
+  material and the test message "hello".

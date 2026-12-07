@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.Log
+import androidx.sqlite.db.SimpleSQLiteQuery
 import com.securelegion.crypto.KeyManager
 import com.securelegion.crypto.RustBridge
 import com.securelegion.database.SecureLegionDatabase
@@ -559,6 +560,14 @@ class CrdtGroupManager private constructor(private val context: Context) {
         return SecureLegionDatabase.getInstance(context, dbPassphrase)
     }
 
+    private fun requireLegacyGroup(groupId: String) {
+        val adopted = getDatabase().openHelper.readableDatabase.query(SimpleSQLiteQuery(
+            "SELECT 1 FROM delegated_group_states WHERE group_id=? LIMIT 1",
+            arrayOf(groupId)
+        )).use { it.moveToFirst() }
+        check(!adopted) { "Group uses delegated mixed history" }
+    }
+
     // ==================== Wire Format Helpers ====================
 
     /**
@@ -613,6 +622,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * @param opBytes raw serialized op bytes (single op)
      */
     suspend fun broadcastOpToGroup(groupId: String, opBytes: ByteArray) {
+        requireLegacyGroup(groupId)
         broadcastTrackedOpToGroup(groupId, opBytes, null)
     }
 
@@ -1076,6 +1086,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * Signature covers jpegData only.
      */
     suspend fun sendGroupProfilePhoto(groupId: String) {
+        requireLegacyGroup(groupId)
         // Load own profile photo
         val prefs = context.getSharedPreferences("secure_legion_settings", android.content.Context.MODE_PRIVATE)
         val photoBase64 = prefs.getString("profile_photo_base64", null)
@@ -1780,6 +1791,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * 4. Send profile photo
      */
     suspend fun fullSync(groupId: String) {
+        requireLegacyGroup(groupId)
         Log.i(TAG, "FULL_SYNC: starting for group ${groupId.take(16)}")
 
         // 1. Flush pending deliveries
@@ -1868,6 +1880,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * Does NOT create a new CRDT op — just retransmits existing ops.
      */
     suspend fun reinviteMember(groupId: String, targetDeviceIdHex: String) {
+        requireLegacyGroup(groupId)
         val db = getDatabase()
         val members = queryMembers(groupId)
         val target = members.find { it.deviceIdHex == targetDeviceIdHex }
@@ -2027,6 +2040,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * @return true if group is loaded (either freshly or was already loaded)
      */
     suspend fun loadGroup(groupId: String): Boolean {
+        requireLegacyGroup(groupId)
         synchronized(loadedGroups) {
             if (loadedGroups.contains(groupId)) return true
         }
@@ -2052,6 +2066,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * @return true if group is loaded (or was already loaded)
      */
     private suspend fun ensureLoaded(groupId: String): Boolean {
+        requireLegacyGroup(groupId)
         synchronized(loadedGroups) {
             if (loadedGroups.contains(groupId)) return true
         }
@@ -2082,6 +2097,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
         contactPubkeyHex: String,
         role: String = "Member"
     ): ByteArray {
+        requireLegacyGroup(groupId)
         val group = getDatabase().groupDao().getGroupById(groupId)
             ?: throw IllegalStateException("Group $groupId not found")
 
@@ -2136,6 +2152,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * @return raw op bytes (broadcast already done internally)
      */
     suspend fun acceptInvite(groupId: String, inviteOpIdHex: String, clearPendingFlag: Boolean = true): ByteArray {
+        requireLegacyGroup(groupId)
         val authorPubkey = keyManager.getSigningPublicKey()
         val authorPrivkey = keyManager.getSigningKeyBytes()
 
@@ -2206,6 +2223,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
         reason: String = "Kick",
         ban: Boolean = false
     ): ByteArray {
+        requireLegacyGroup(groupId)
         val authorPubkey = keyManager.getSigningPublicKey()
         val authorPrivkey = keyManager.getSigningKeyBytes()
 
@@ -2248,6 +2266,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
         rights: AdminRights,
         customTitle: String? = null
     ): ByteArray {
+        requireLegacyGroup(groupId)
         val authorPubkey = keyManager.getSigningPublicKey()
         val authorPrivkey = keyManager.getSigningKeyBytes()
 
@@ -2272,6 +2291,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * The target remains removed — admins must still re-invite them separately.
      */
     suspend fun unbanMember(groupId: String, targetPubkeyHex: String): ByteArray {
+        requireLegacyGroup(groupId)
         val authorPubkey = keyManager.getSigningPublicKey()
         val authorPrivkey = keyManager.getSigningKeyBytes()
 
@@ -2300,6 +2320,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * Clears admin_rights and custom_title on the target.
      */
     suspend fun demoteAdmin(groupId: String, targetPubkeyHex: String): ByteArray {
+        requireLegacyGroup(groupId)
         val authorPubkey = keyManager.getSigningPublicKey()
         val authorPrivkey = keyManager.getSigningKeyBytes()
 
@@ -2323,6 +2344,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * @return Triple(raw op bytes for Tor broadcast, msg_id hex, op_id)
      */
     suspend fun sendMessage(groupId: String, plaintext: String): Triple<ByteArray, String, String> {
+        requireLegacyGroup(groupId)
         val group = getDatabase().groupDao().getGroupById(groupId)
             ?: throw IllegalStateException("Group $groupId not found")
 
@@ -2391,6 +2413,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * @return raw op bytes for Tor broadcast
      */
     suspend fun editMessage(groupId: String, msgIdHex: String, newPlaintext: String): ByteArray {
+        requireLegacyGroup(groupId)
         val group = getDatabase().groupDao().getGroupById(groupId)
             ?: throw IllegalStateException("Group $groupId not found")
 
@@ -2426,6 +2449,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * @return raw op bytes for Tor broadcast
      */
     suspend fun deleteMessage(groupId: String, msgIdHex: String): ByteArray {
+        requireLegacyGroup(groupId)
         val authorPubkey = keyManager.getSigningPublicKey()
         val authorPrivkey = keyManager.getSigningKeyBytes()
 
@@ -2451,6 +2475,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
         emoji: String,
         present: Boolean
     ): ByteArray {
+        requireLegacyGroup(groupId)
         val authorPubkey = keyManager.getSigningPublicKey()
         val authorPrivkey = keyManager.getSigningKeyBytes()
 
@@ -2475,6 +2500,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * @return raw op bytes for Tor broadcast
      */
     suspend fun setMetadata(groupId: String, key: String, valueB64: String): ByteArray {
+        requireLegacyGroup(groupId)
         val authorPubkey = keyManager.getSigningPublicKey()
         val authorPrivkey = keyManager.getSigningKeyBytes()
 
@@ -2516,6 +2542,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      *   notification or increment an unread badge.
      */
     suspend fun applyReceivedOps(groupId: String, rawPackedBytes: ByteArray): ApplyOpsResult {
+        requireLegacyGroup(groupId)
         val db = getDatabase()
 
         // 1. Persist individual ops in DB (persistence before state)
@@ -2830,6 +2857,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
         allowPin: Boolean? = null,
         allowChangeInfo: Boolean? = null
     ) {
+        requireLegacyGroup(groupId)
         val authorPubkey = keyManager.getSigningPublicKey()
         val authorPrivkey = keyManager.getSigningKeyBytes()
 
@@ -2873,6 +2901,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * @throws RuntimeException from the Rust layer if the caller isn't Owner.
      */
     suspend fun deleteGroup(groupId: String, reason: String? = null) {
+        requireLegacyGroup(groupId)
         val authorPubkey = keyManager.getSigningPublicKey()
         val authorPrivkey = keyManager.getSigningKeyBytes()
 
@@ -2897,6 +2926,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * peer's `GroupDelete` op is received.
      */
     suspend fun cascadeDeleteLocal(groupId: String) {
+        requireLegacyGroup(groupId)
         unloadGroup(groupId)
         val db = getDatabase()
         db.crdtOpLogDao().deleteOpsForGroup(groupId)
@@ -2928,6 +2958,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
         groupId: String,
         opType: String
     ): ByteArray {
+        requireLegacyGroup(groupId)
         val result = JSONObject(resultJson)
         val opBytesB64 = result.getString("op_bytes_b64")
         val opId = result.getString("op_id")

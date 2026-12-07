@@ -6,9 +6,9 @@ import org.junit.Test
 
 class TorConnectionReadinessTest {
     @Test
-    fun runningPublisherWithCompleteBootstrapAndCircuitIsConnected() {
+    fun runningPublisherWithCompleteBootstrapAndCircuitIsPublished() {
         assertTrue(
-            TorConnectionReadiness.isConnected(
+            TorConnectionReadiness.isPublished(
                 hasValidatedInternet = true,
                 bootstrapPercent = 100,
                 circuitsEstablished = 1,
@@ -18,9 +18,9 @@ class TorConnectionReadinessTest {
     }
 
     @Test
-    fun degradedReachablePublisherIsStillConnected() {
+    fun degradedReachablePublisherIsStillPublished() {
         assertTrue(
-            TorConnectionReadiness.isConnected(
+            TorConnectionReadiness.isPublished(
                 hasValidatedInternet = true,
                 bootstrapPercent = 100,
                 circuitsEstablished = 1,
@@ -32,7 +32,7 @@ class TorConnectionReadinessTest {
     @Test
     fun validatedInternetIsRequired() {
         assertFalse(
-            TorConnectionReadiness.isConnected(
+            TorConnectionReadiness.isPublished(
                 hasValidatedInternet = false,
                 bootstrapPercent = 100,
                 circuitsEstablished = 1,
@@ -44,7 +44,7 @@ class TorConnectionReadinessTest {
     @Test
     fun fullBootstrapIsRequired() {
         assertFalse(
-            TorConnectionReadiness.isConnected(
+            TorConnectionReadiness.isPublished(
                 hasValidatedInternet = true,
                 bootstrapPercent = 99,
                 circuitsEstablished = 1,
@@ -56,7 +56,7 @@ class TorConnectionReadinessTest {
     @Test
     fun establishedCircuitIsRequired() {
         assertFalse(
-            TorConnectionReadiness.isConnected(
+            TorConnectionReadiness.isPublished(
                 hasValidatedInternet = true,
                 bootstrapPercent = 100,
                 circuitsEstablished = 0,
@@ -69,7 +69,7 @@ class TorConnectionReadinessTest {
     fun publisherMustBeReachable() {
         listOf(null, "NotLaunched", "Bootstrapping", "Broken", "Shutdown").forEach { status ->
             assertFalse(
-                TorConnectionReadiness.isConnected(
+                TorConnectionReadiness.isPublished(
                     hasValidatedInternet = true,
                     bootstrapPercent = 100,
                     circuitsEstablished = 1,

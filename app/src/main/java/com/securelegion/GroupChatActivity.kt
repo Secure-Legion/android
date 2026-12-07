@@ -19,6 +19,10 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.securelegion.crypto.KeyManager
 import com.securelegion.database.SecureLegionDatabase
+import com.securelegion.database.DelegatedGroupStateStore
+import com.securelegion.database.DelegatedGroupMessageOutbox
+import com.securelegion.crypto.LocalDeviceIdentity
+import androidx.sqlite.db.SimpleSQLiteQuery
 import com.securelegion.database.entities.Contact
 import com.securelegion.database.entities.ed25519PublicKeyBytes
 import com.securelegion.services.CrdtGroupManager
@@ -31,14 +35,11 @@ import com.securelegion.utils.GlassBottomSheetDialog
 import com.securelegion.utils.applySlideInTransition
 import com.securelegion.utils.GlassDialog
 import com.securelegion.utils.ThemedToast
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class GroupChatActivity : BaseActivity() {
+class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
 
     companion object {
         private const val TAG = "GroupChat"
@@ -99,16 +100,13 @@ class GroupChatActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_group_chat)
 
-        // Enable edge-to-edge display (matches ChatActivity)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-
         groupId = intent.getStringExtra(EXTRA_GROUP_ID)
         groupName = intent.getStringExtra(EXTRA_GROUP_NAME) ?: "Group"
 
         initializeViews()
         setupClickListeners()
         setupRecyclerView()
-        setupWindowInsets()
+        setupMessageListPadding()
         loadMessages()
     }
 
@@ -161,9 +159,21 @@ class GroupChatActivity : BaseActivity() {
         lifecycleScope.launch {
             try {
                 val count = withContext(Dispatchers.IO) {
-                    CrdtGroupManager.getInstance(this@GroupChatActivity)
-                        .queryMembers(gid)
-                        .count { it.accepted && !it.removed }
+                    val keyManager = KeyManager.getInstance(this@GroupChatActivity)
+                    val db = SecureLegionDatabase.getInstance(this@GroupChatActivity,
+                        keyManager.getDatabasePassphrase())
+                    val delegated = DelegatedGroupStateStore(db)
+                    if (delegated.isAdopted(gid)) {
+                        val members = delegated.read(gid,
+                            keyManager.getSigningPublicKey()).getJSONArray("members")
+                        (0 until members.length()).count { index ->
+                            val member = members.getJSONObject(index)
+                            member.getBoolean("accepted") &&
+                                !member.getBoolean("removed") &&
+                                !member.getBoolean("banned")
+                        }
+                    } else CrdtGroupManager.getInstance(this@GroupChatActivity)
+                        .queryMembers(gid).count { it.accepted && !it.removed }
                 }
                 if (!isFinishing && !isDestroyed) {
                     memberCountText.text = "$count/${AddGroupMembersActivity.MAX_GROUP_MEMBERS} members"
@@ -190,8 +200,12 @@ class GroupChatActivity : BaseActivity() {
             lifecycleScope.launch {
                 try {
                     withContext(Dispatchers.IO) {
-                        CrdtGroupManager.getInstance(this@GroupChatActivity)
-                            .fullSync(currentGroupId)
+                        val keyManager = KeyManager.getInstance(this@GroupChatActivity)
+                        val db = SecureLegionDatabase.getInstance(this@GroupChatActivity,
+                            keyManager.getDatabasePassphrase())
+                        if (!DelegatedGroupStateStore(db).isAdopted(currentGroupId))
+                            CrdtGroupManager.getInstance(this@GroupChatActivity)
+                                .fullSync(currentGroupId)
                     }
                     loadMessages()
                     refreshMemberCount()
@@ -271,79 +285,30 @@ class GroupChatActivity : BaseActivity() {
         }
     }
 
-    private fun setupWindowInsets() {
-        val rootView = findViewById<View>(android.R.id.content)
-        val topBar = findViewById<View>(R.id.topBar)
+    private fun setupMessageListPadding() {
         val messageInputContainer = findViewById<View>(R.id.messageInputContainer)
-        var wasImeVisible = false
-        val topBarBasePaddingLeft = topBar.paddingLeft
-        val topBarBasePaddingTop = topBar.paddingTop
-        val topBarBasePaddingRight = topBar.paddingRight
-        val topBarBasePaddingBottom = topBar.paddingBottom
-
-        var currentBottomInset = 0
-
         fun updateRecyclerPadding() {
-            val inputContentHeight = messageInputContainer.height - messageInputContainer.paddingBottom
+            val inputContentHeight = messageInputContainer.height
             val bottomMargin = (28 * resources.displayMetrics.density).toInt()
             messagesRecyclerView.setPadding(
                 messagesRecyclerView.paddingLeft,
                 messagesRecyclerView.paddingTop,
                 messagesRecyclerView.paddingRight,
-                currentBottomInset + inputContentHeight + bottomMargin
+                inputContentHeight + bottomMargin
             )
         }
 
         messageInputContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             updateRecyclerPadding()
         }
+    }
 
-        ViewCompat.setOnApplyWindowInsetsListener(rootView) { _, windowInsets ->
-            val systemInsets = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                WindowInsetsCompat.Type.displayCutout()
-            )
-
-            val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
-            val imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
-
-            // Apply top inset to header
-            topBar.setPadding(
-                topBarBasePaddingLeft + systemInsets.left,
-                topBarBasePaddingTop + systemInsets.top,
-                topBarBasePaddingRight + systemInsets.right,
-                topBarBasePaddingBottom
-            )
-
-            // Apply bottom inset to message input container
-            // Use IME inset when keyboard is visible, system nav bar inset otherwise
-            currentBottomInset = if (imeVisible) {
-                imeInsets.bottom
-            } else {
-                systemInsets.bottom
+    override fun onKeyboardVisibilityChanged(visible: Boolean) {
+        if (visible && ::messageAdapter.isInitialized) {
+            messagesRecyclerView.post {
+                val count = messageAdapter.itemCount
+                if (count > 0) messagesRecyclerView.smoothScrollToPosition(count - 1)
             }
-
-            messageInputContainer.setPadding(
-                messageInputContainer.paddingLeft,
-                messageInputContainer.paddingTop,
-                messageInputContainer.paddingRight,
-                currentBottomInset
-            )
-
-            updateRecyclerPadding()
-
-            // Scroll to bottom when keyboard appears
-            if (imeVisible && !wasImeVisible) {
-                messagesRecyclerView.post {
-                    val count = messageAdapter.itemCount
-                    if (count > 0) {
-                        messagesRecyclerView.smoothScrollToPosition(count - 1)
-                    }
-                }
-            }
-            wasImeVisible = imeVisible
-
-            windowInsets
         }
     }
 
@@ -355,13 +320,96 @@ class GroupChatActivity : BaseActivity() {
                 data class LoadResult(
                     val messages: List<GroupChatMessage>,
                     val pendingInvite: Boolean,
-                    val canSend: Boolean
+                    val canSend: Boolean,
+                    val resolvedName: String? = null,
+                    val sendHint: String? = null
                 )
 
                 val result = withContext(Dispatchers.IO) {
-                    val mgr = CrdtGroupManager.getInstance(this@GroupChatActivity)
                     val keyManager = KeyManager.getInstance(this@GroupChatActivity)
                     val db = SecureLegionDatabase.getInstance(this@GroupChatActivity, keyManager.getDatabasePassphrase())
+                    val delegated = DelegatedGroupStateStore(db)
+                    if (delegated.isAdopted(currentGroupId)) {
+                        val account = keyManager.getSigningPublicKey()
+                        var display = delegated.display(currentGroupId, account)
+                        if (display.summary.getBoolean("pending_invite")) {
+                            runCatching {
+                                val identity = LocalDeviceIdentity.loadExisting(
+                                    this@GroupChatActivity)
+                                try { delegated.acceptInvite(currentGroupId, account, identity) }
+                                finally { identity.close() }
+                            }.onSuccess { if (it) display = delegated.display(
+                                currentGroupId, account) }
+                                .onFailure { Log.w(TAG, "Group invite remains Pending: ${it.message}") }
+                        }
+                        val summary = display.summary
+                        val members = summary.getJSONArray("members")
+                        val ownHex = account.joinToString("") {
+                            "%02x".format(it.toInt() and 255)
+                        }
+                        val names = HashMap<String, String>()
+                        var ownId: String? = null
+                        for (index in 0 until members.length()) {
+                            val member = members.getJSONObject(index)
+                            val pubkey = member.getString("pubkey_hex")
+                            val id = member.getString("device_id")
+                            if (pubkey == ownHex) ownId = id
+                            val peer = db.groupPeerDao().getByGroupAndPubkey(
+                                currentGroupId, pubkey)
+                            names[id] = peer?.displayName ?: id.take(8)
+                        }
+                        myPubkeyHex = ownHex
+                        myDeviceIdHex = ownId
+                        val mapped = display.messages.map { msg ->
+                            val isMe = msg.author == ownId
+                            val text = msg.deliveryStatus?.let { "${msg.text} · $it" }
+                                ?: msg.text
+                            GroupChatMessage(messageId = msg.id, text = text,
+                                timestamp = msg.timestampMs, isSentByMe = isMe,
+                                senderName = if (isMe) "" else
+                                    names[msg.author] ?: msg.author.take(8),
+                                messageType = "TEXT")
+                        }.toMutableList()
+                        db.openHelper.readableDatabase.query(SimpleSQLiteQuery(
+                            "SELECT id,text,created_at_ms FROM " +
+                                "delegated_group_message_outbox WHERE group_id=? " +
+                                "ORDER BY created_at_ms,id LIMIT 256",
+                            arrayOf(currentGroupId))).use { cursor ->
+                            while (cursor.moveToNext()) mapped.add(GroupChatMessage(
+                                messageId = cursor.getString(0),
+                                text = cursor.getString(1) + " · Pending",
+                                timestamp = cursor.getLong(2), isSentByMe = true,
+                                senderName = "", messageType = "TEXT"))
+                        }
+                        val pending = summary.getBoolean("pending_invite")
+                        var allowed = summary.getString("our_role") in
+                            setOf("Owner", "Admin", "Member") &&
+                            !summary.getBoolean("deleted") &&
+                            !summary.getBoolean("needs_rekey") && !pending
+                        if (summary.getString("our_role") == "Member") {
+                            val metadata = summary.getJSONArray("metadata")
+                            for (index in 0 until metadata.length()) {
+                                val row = metadata.getJSONObject(index)
+                                if (row.getString("key") == "AllowMemberSendMessages") {
+                                    val bytes = android.util.Base64.decode(
+                                        row.getString("value"), android.util.Base64.DEFAULT)
+                                    allowed = allowed && bytes.size == 1 &&
+                                        bytes[0] == 1.toByte()
+                                }
+                            }
+                        }
+                        val hint = when {
+                            summary.getBoolean("deleted") -> "Group deleted"
+                            summary.getString("our_role") == "Removed" ->
+                                "You left this group"
+                            summary.getBoolean("needs_rekey") ->
+                                "Waiting for a new group key"
+                            else -> null
+                        }
+                        return@withContext LoadResult(mapped.sortedBy { it.timestamp },
+                            pending, allowed, summary.getString("name"), hint)
+                    }
+                    val mgr = CrdtGroupManager.getInstance(this@GroupChatActivity)
 
                     // Determine local pubkey + device ID
                     if (myPubkeyHex == null) {
@@ -509,6 +557,10 @@ class GroupChatActivity : BaseActivity() {
                 }
 
                 withContext(Dispatchers.Main) {
+                    result.resolvedName?.let {
+                        groupName = it
+                        groupNameTitle.text = it
+                    }
                     isPendingInvite = result.pendingInvite
                     inviteBanner.visibility = View.GONE
 
@@ -521,6 +573,7 @@ class GroupChatActivity : BaseActivity() {
                     plusButton.alpha = if (inputEnabled) 1.0f else 0.4f
                     messageInput.hint = when {
                         result.pendingInvite -> "Accept invite to send messages"
+                        result.sendHint != null -> result.sendHint
                         !result.canSend -> "Message sending not allowed"
                         else -> "Message"
                     }
@@ -553,9 +606,17 @@ class GroupChatActivity : BaseActivity() {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val mgr = CrdtGroupManager.getInstance(this@GroupChatActivity)
                     val keyManager = KeyManager.getInstance(this@GroupChatActivity)
                     val db = SecureLegionDatabase.getInstance(this@GroupChatActivity, keyManager.getDatabasePassphrase())
+                    if (DelegatedGroupStateStore(db).isAdopted(currentGroupId)) {
+                        val identity = LocalDeviceIdentity.loadExisting(this@GroupChatActivity)
+                        try {
+                            DelegatedGroupStateStore(db).acceptInvite(currentGroupId,
+                                keyManager.getSigningPublicKey(), identity)
+                        } finally { identity.close() }
+                        return@withContext
+                    }
+                    val mgr = CrdtGroupManager.getInstance(this@GroupChatActivity)
 
                     // Check if protocol already auto-accepted
                     if (myPubkeyHex == null) {
@@ -620,6 +681,28 @@ class GroupChatActivity : BaseActivity() {
 
         lifecycleScope.launch {
             try {
+                val delegatedSent = withContext(Dispatchers.IO) {
+                    val keyManager = KeyManager.getInstance(this@GroupChatActivity)
+                    val db = SecureLegionDatabase.getInstance(this@GroupChatActivity,
+                        keyManager.getDatabasePassphrase())
+                    if (!DelegatedGroupStateStore(db).isAdopted(currentGroupId)) false
+                    else {
+                        val identity = LocalDeviceIdentity.loadExisting(this@GroupChatActivity)
+                        try {
+                            val pending = DelegatedGroupMessageOutbox(db).enqueue(
+                                currentGroupId, keyManager.getSigningPublicKey(),
+                                identity.deviceId, messageText)
+                            runCatching { DelegatedGroupMessageOutbox(db).convert(
+                                pending.id, keyManager.getSigningPublicKey(), identity) }
+                                .onFailure { Log.w(TAG, "Group message queued: ${it.message}") }
+                            true
+                        } finally { identity.close() }
+                    }
+                }
+                if (delegatedSent) {
+                    loadMessages()
+                    return@launch
+                }
                 // Step 1: Persist locally (synchronous Room write)
                 val (opBytes, opId, mgr) = withContext(Dispatchers.IO) {
                     val mgr = CrdtGroupManager.getInstance(this@GroupChatActivity)
@@ -768,9 +851,18 @@ class GroupChatActivity : BaseActivity() {
         // Enforce 20-member group limit
         lifecycleScope.launch {
             val existing = withContext(Dispatchers.IO) {
-                CrdtGroupManager.getInstance(this@GroupChatActivity)
-                    .queryMembers(currentGroupId)
-                    .count { !it.removed }
+                val keyManager = KeyManager.getInstance(this@GroupChatActivity)
+                val db = SecureLegionDatabase.getInstance(this@GroupChatActivity,
+                    keyManager.getDatabasePassphrase())
+                val delegated = DelegatedGroupStateStore(db)
+                if (delegated.isAdopted(currentGroupId)) {
+                    val members = delegated.read(currentGroupId,
+                        keyManager.getSigningPublicKey()).getJSONArray("members")
+                    (0 until members.length()).count { index ->
+                        !members.getJSONObject(index).getBoolean("removed")
+                    }
+                } else CrdtGroupManager.getInstance(this@GroupChatActivity)
+                    .queryMembers(currentGroupId).count { !it.removed }
             }
             if (existing + contacts.size > AddGroupMembersActivity.MAX_GROUP_MEMBERS) {
                 ThemedToast.show(this@GroupChatActivity, "Groups are limited to ${AddGroupMembersActivity.MAX_GROUP_MEMBERS} members")
@@ -785,15 +877,25 @@ class GroupChatActivity : BaseActivity() {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val mgr = CrdtGroupManager.getInstance(this@GroupChatActivity)
-                    for ((index, contact) in contacts.withIndex()) {
-                        val pubkeyHex = contact.ed25519PublicKeyBytes
-                            .joinToString("") { "%02x".format(it) }
-                        mgr.inviteMember(currentGroupId, pubkeyHex)
-                        Log.i(TAG, "Invited ${contact.displayName}")
-                        // Backpressure: give Tor circuits time to settle between invites
-                        if (index < contacts.size - 1) {
-                            kotlinx.coroutines.delay(800)
+                    val keyManager = KeyManager.getInstance(this@GroupChatActivity)
+                    val db = SecureLegionDatabase.getInstance(this@GroupChatActivity,
+                        keyManager.getDatabasePassphrase())
+                    if (DelegatedGroupStateStore(db).isAdopted(currentGroupId)) {
+                        val identity = LocalDeviceIdentity.loadExisting(this@GroupChatActivity)
+                        try {
+                            for (contact in contacts)
+                                DelegatedGroupStateStore(db).inviteMember(
+                                    currentGroupId, keyManager.getSigningPublicKey(),
+                                    contact.ed25519PublicKeyBytes, identity)
+                        } finally { identity.close() }
+                    } else {
+                        val mgr = CrdtGroupManager.getInstance(this@GroupChatActivity)
+                        for ((index, contact) in contacts.withIndex()) {
+                            val pubkeyHex = contact.ed25519PublicKeyBytes
+                                .joinToString("") { "%02x".format(it) }
+                            mgr.inviteMember(currentGroupId, pubkeyHex)
+                            Log.i(TAG, "Invited ${contact.displayName}")
+                            if (index < contacts.size - 1) kotlinx.coroutines.delay(800)
                         }
                     }
                 }
@@ -856,7 +958,15 @@ class GroupChatActivity : BaseActivity() {
         val currentGroupId = groupId ?: return
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                CrdtGroupManager.getInstance(this@GroupChatActivity).clearUnreadCount(currentGroupId)
+                val keyManager = KeyManager.getInstance(this@GroupChatActivity)
+                val db = SecureLegionDatabase.getInstance(this@GroupChatActivity,
+                    keyManager.getDatabasePassphrase())
+                if (DelegatedGroupStateStore(db).isAdopted(currentGroupId))
+                    db.openHelper.writableDatabase.execSQL(
+                        "UPDATE groups SET unreadCount=0 WHERE groupId=?",
+                        arrayOf(currentGroupId))
+                else CrdtGroupManager.getInstance(this@GroupChatActivity)
+                    .clearUnreadCount(currentGroupId)
             } catch (_: Exception) { }
         }
 
@@ -864,8 +974,12 @@ class GroupChatActivity : BaseActivity() {
         lifecycleScope.launch {
             try {
                 kotlinx.coroutines.withContext(Dispatchers.IO) {
-                    CrdtGroupManager.getInstance(this@GroupChatActivity)
-                        .fullSync(currentGroupId)
+                    val keyManager = KeyManager.getInstance(this@GroupChatActivity)
+                    val db = SecureLegionDatabase.getInstance(this@GroupChatActivity,
+                        keyManager.getDatabasePassphrase())
+                    if (!DelegatedGroupStateStore(db).isAdopted(currentGroupId))
+                        CrdtGroupManager.getInstance(this@GroupChatActivity)
+                            .fullSync(currentGroupId)
                 }
                 loadMessages()
                 refreshMemberCount()

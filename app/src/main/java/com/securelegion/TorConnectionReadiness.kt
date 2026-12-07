@@ -1,15 +1,10 @@
 package com.securelegion
 
-/**
- * User-facing Tor readiness.
- *
- * Reachability proof is intentionally not part of this decision. It is diagnostic state and
- * must not keep a fully bootstrapped, routed, and published client stuck on "Connecting".
- */
+/** Whether the local onion service publisher is ready to receive traffic. */
 internal object TorConnectionReadiness {
     private val READY_PUBLISHER_STATES = setOf("Running", "DegradedReachable")
 
-    fun isConnected(
+    fun isPublished(
         hasValidatedInternet: Boolean,
         bootstrapPercent: Int,
         circuitsEstablished: Int,

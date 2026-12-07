@@ -12,7 +12,6 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.view.WindowManager
 import android.util.Log
-import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -77,9 +76,23 @@ class SplashActivity : AppCompatActivity() {
             val hasAccount = keyManager.isInitialized()
 
             if (!hasAccount) {
-                // No account - go to WelcomeActivity
-                Log.i("SplashActivity", "No account found, navigating to WelcomeActivity")
-                val intent = Intent(this, WelcomeActivity::class.java)
+                // A linked installation has no account seed or root wallet.
+                // Resume its protected enrollment or authorized profile first.
+                val linked = com.securelegion.crypto.LinkedProfileCredentialStore(this)
+                val activeLinked = linked.activeProfile() != null
+                val pendingKey = linked.pendingDatabaseKey()
+                val pendingLinked = pendingKey != null
+                pendingKey?.fill(0)
+                val checkpoint = com.securelegion.sync.DeviceEnrollmentCandidateCheckpoint(this).load()
+                val pendingEnrollment = checkpoint != null
+                checkpoint?.ephemeral?.fill(0)
+                val destination = when {
+                    activeLinked -> LinkedMessengerActivity::class.java
+                    pendingLinked || pendingEnrollment -> LinkDeviceActivity::class.java
+                    else -> WelcomeActivity::class.java
+                }
+                Log.i("SplashActivity", "No root account; opening ${destination.simpleName}")
+                val intent = Intent(this, destination)
                 intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
                 startActivity(intent)
             } else {

@@ -1,10 +1,8 @@
 package com.securelegion
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.RectF
@@ -13,6 +11,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.view.View
+import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -20,21 +19,19 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.FileProvider
-import androidx.core.view.WindowCompat
+import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
 import com.securelegion.utils.GlassDialog
+import com.securelegion.utils.ChatPhoto
 import com.securelegion.utils.ThemedToast
 import com.yalantis.ucrop.UCrop
 import ja.burhanrashid52.photoeditor.PhotoEditor
 import ja.burhanrashid52.photoeditor.PhotoEditorView
-import ja.burhanrashid52.photoeditor.SaveFileResult
 import ja.burhanrashid52.photoeditor.SaveSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
 
 class ImagePreviewActivity : AppCompatActivity() {
 
@@ -47,6 +44,12 @@ class ImagePreviewActivity : AppCompatActivity() {
             return Intent(context, ImagePreviewActivity::class.java).apply {
                 putExtra(EXTRA_IMAGE_URI, imageUri.toString())
             }
+        }
+
+        internal fun resultFile(context: Context, data: Intent?): File? {
+            val path = data?.getStringExtra(RESULT_IMAGE_URI) ?: return null
+            val file = File(path).canonicalFile
+            return file.takeIf { it.parentFile == File(context.cacheDir, "images").canonicalFile && it.isFile }
         }
     }
 
@@ -99,8 +102,6 @@ class ImagePreviewActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-
         setContentView(R.layout.activity_image_preview)
 
         photoEditorView = findViewById(R.id.photoEditorView)
@@ -108,21 +109,6 @@ class ImagePreviewActivity : AppCompatActivity() {
         btnRedo = findViewById(R.id.btnRedo)
         photoEditorView.source.scaleType = ImageView.ScaleType.FIT_CENTER
         photoEditorView.source.adjustViewBounds = true
-
-        // Apply system bar insets to top bar and bottom bar
-        val topBar = findViewById<View>(R.id.topBar)
-        val bottomBar = findViewById<View>(R.id.bottomBar)
-        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(
-            findViewById(android.R.id.content)
-        ) { _, windowInsets ->
-            val insets = windowInsets.getInsets(
-                androidx.core.view.WindowInsetsCompat.Type.systemBars()
-                    or androidx.core.view.WindowInsetsCompat.Type.displayCutout()
-            )
-            topBar.setPadding(topBar.paddingLeft, insets.top, topBar.paddingRight, topBar.paddingBottom)
-            bottomBar.setPadding(bottomBar.paddingLeft, bottomBar.paddingTop, bottomBar.paddingRight, insets.bottom)
-            windowInsets
-        }
 
         photoEditor = PhotoEditor.Builder(this, photoEditorView)
             .setPinchTextScalable(true)
@@ -143,24 +129,25 @@ class ImagePreviewActivity : AppCompatActivity() {
     }
 
     private fun loadImageIntoEditor(uri: Uri) {
-        try {
-            val inputStream = contentResolver.openInputStream(uri)
-            val bitmap = BitmapFactory.decodeStream(inputStream)
-            inputStream?.close()
-            if (bitmap != null) {
+        setEditorActionsEnabled(false)
+        lifecycleScope.launch {
+            try {
+                val bitmap = withContext(Dispatchers.IO) { ChatPhoto.preview(this@ImagePreviewActivity, uri) }
                 photoEditorView.source.setImageBitmap(bitmap)
-                photoEditorView.source.scaleType = ImageView.ScaleType.FIT_CENTER
-                photoEditorView.source.adjustViewBounds = true
-                photoEditorView.source.requestLayout()
-            } else {
-                Log.e(TAG, "Failed to decode image")
-                ThemedToast.show(this, "Failed to load image")
+                photoEditorView.doOnPreDraw { setEditorActionsEnabled(true) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to load photo preview", e)
+                ThemedToast.show(this@ImagePreviewActivity, "Failed to load image")
                 finish()
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error loading image", e)
-            ThemedToast.show(this, "Failed to load image")
-            finish()
+        }
+    }
+
+    private fun setEditorActionsEnabled(enabled: Boolean) {
+        for (id in intArrayOf(R.id.btnDraw, R.id.btnCrop, R.id.btnText, R.id.btnSend)) {
+            findViewById<View>(id).isEnabled = enabled
         }
     }
 
@@ -194,7 +181,8 @@ class ImagePreviewActivity : AppCompatActivity() {
             showAddTextDialog()
         }
 
-        findViewById<FrameLayout>(R.id.btnSend).setOnClickListener {
+        findViewById<View>(R.id.btnSend).setOnClickListener {
+            setEditorActionsEnabled(false)
             saveAndSend()
         }
     }
@@ -358,136 +346,76 @@ class ImagePreviewActivity : AppCompatActivity() {
     }
 
     private fun saveAndSend() {
+        val send = findViewById<Button>(R.id.btnSend)
+        send.setText(R.string.preparing_attachment)
         lifecycleScope.launch {
+            var staged: File? = null
             try {
-                val tempFile = withContext(Dispatchers.IO) {
-                    if (hasEditorOverlays) {
-                        saveBitmapToTemp("edited_image")
-                    } else {
-                        copyCurrentImageToTemp("image_send")
-                    }
+                val prepared = withContext(Dispatchers.IO) {
+                    val source = requireNotNull(if (hasEditorOverlays) saveBitmapToTemp("edited_image")
+                        else copyCurrentImageToTemp())
+                    staged = source
+                    val bytes = ChatPhoto.prepare(source)
+                    try { source.writeBytes(bytes) } finally { bytes.fill(0) }
+                    source
                 }
-                if (tempFile != null && tempFile.exists() && tempFile.length() > 0) {
-                    Log.d(TAG, "Saved edited image: ${tempFile.absolutePath}, size: ${tempFile.length()} bytes")
-                    val resultIntent = Intent().apply {
-                        putExtra(RESULT_IMAGE_URI, tempFile.absolutePath)
-                    }
-                    setResult(RESULT_OK, resultIntent)
-                    finish()
-                } else {
-                    Log.e(TAG, "Save produced null/empty file: exists=${tempFile?.exists()}, size=${tempFile?.length()}")
-                    ThemedToast.show(this@ImagePreviewActivity, "Failed to save image")
-                }
+                if (isFinishing) return@launch
+                setResult(RESULT_OK, Intent().putExtra(RESULT_IMAGE_URI, prepared.absolutePath))
+                staged = null
+                finish()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to save edited image", e)
-                ThemedToast.show(this@ImagePreviewActivity, "Failed to save image")
+                send.setText(R.string.send_photo)
+                setEditorActionsEnabled(true)
+                Log.e(TAG, "Could not prepare the selected image", e)
+                ThemedToast.show(this@ImagePreviewActivity, "Could not prepare this image")
+            } finally {
+                staged?.delete()
             }
         }
     }
 
-    private fun copyCurrentImageToTemp(prefix: String): File? {
-        val sourceUri = currentImageUri ?: return null
-        return try {
-            val imagesCacheDir = File(cacheDir, "images").apply { mkdirs() }
-            val tempFile = File(imagesCacheDir, "${prefix}_${System.currentTimeMillis()}.img")
-            contentResolver.openInputStream(sourceUri)?.use { input ->
-                FileOutputStream(tempFile).use { output ->
-                    input.copyTo(output)
-                }
-            } ?: return null
-            tempFile
-        } catch (e: Exception) {
-            Log.e(TAG, "copyCurrentImageToTemp failed", e)
-            null
+    private fun copyCurrentImageToTemp(): File {
+        val sourceUri = requireNotNull(currentImageUri)
+        val directory = File(cacheDir, "images").apply { mkdirs() }
+        return requireNotNull(contentResolver.openInputStream(sourceUri)).use { input ->
+            val file = File.createTempFile("image_send_", ".img", directory)
+            try {
+                file.outputStream().use { input.copyTo(it) }
+                file
+            } catch (e: Exception) {
+                file.delete()
+                throw e
+            }
         }
     }
 
-    // PhotoEditor still declares WRITE_EXTERNAL_STORAGE for this API, but this path is
-    // always inside this app's cache directory and requires no storage permission.
-    @SuppressLint("MissingPermission")
-    private suspend fun saveBitmapToTemp(prefix: String): File? {
-        return try {
-            val saveSettings = SaveSettings.Builder()
-                .setClearViewsEnabled(false)
-                .setTransparencyEnabled(false)
-                .setCompressQuality(90)
-                .build()
-
-            val cacheDir = File(cacheDir, "images").apply { mkdirs() }
-            val tempFile = File(cacheDir, "${prefix}_${System.currentTimeMillis()}.jpg")
-
-            val result = photoEditor.saveAsFile(
-                tempFile.absolutePath,
-                saveSettings
-            )
-            when (result) {
-                is SaveFileResult.Success -> {
-                    val croppedFile = cropSavedEditorBitmapToImageBounds(tempFile)
-                    Log.d(TAG, "PhotoEditor save success: ${croppedFile.absolutePath}, size: ${croppedFile.length()}")
-                    croppedFile
-                }
-                is SaveFileResult.Failure -> {
-                    Log.e(TAG, "PhotoEditor saveAsFile failed: ${result.exception.message}")
-                    null
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "saveBitmapToTemp failed", e)
-            null
+    private suspend fun saveBitmapToTemp(prefix: String): File {
+        val (snapshot, bounds) = withContext(Dispatchers.Main.immediate) {
+            val source = photoEditorView.source
+            val displayed = RectF(requireNotNull(source.drawable).bounds)
+            source.imageMatrix.mapRect(displayed)
+            displayed.offset((source.left + source.paddingLeft).toFloat(), (source.top + source.paddingTop).toFloat())
+            val bounds = Rect().also { displayed.roundOut(it) }
+            val settings = SaveSettings.Builder().setClearViewsEnabled(false).setTransparencyEnabled(false).build()
+            val snapshot = photoEditor.saveAsBitmap(settings)
+            snapshot to bounds
         }
-    }
-
-    private fun cropSavedEditorBitmapToImageBounds(savedFile: File): File {
-        return try {
-            val sourceView = photoEditorView.source
-            val drawable = sourceView.drawable ?: return savedFile
-            val viewWidth = sourceView.width
-            val viewHeight = sourceView.height
-            if (viewWidth <= 0 || viewHeight <= 0) return savedFile
-
-            val displayedRect = RectF(
-                0f,
-                0f,
-                drawable.intrinsicWidth.toFloat(),
-                drawable.intrinsicHeight.toFloat()
-            )
-            sourceView.imageMatrix.mapRect(displayedRect)
-
-            val savedBitmap = BitmapFactory.decodeFile(savedFile.absolutePath) ?: return savedFile
-            val scaleX = savedBitmap.width.toFloat() / viewWidth.toFloat()
-            val scaleY = savedBitmap.height.toFloat() / viewHeight.toFloat()
-
-            val cropRect = Rect(
-                (displayedRect.left * scaleX).toInt().coerceIn(0, savedBitmap.width - 1),
-                (displayedRect.top * scaleY).toInt().coerceIn(0, savedBitmap.height - 1),
-                kotlin.math.ceil(displayedRect.right * scaleX).toInt().coerceIn(1, savedBitmap.width),
-                kotlin.math.ceil(displayedRect.bottom * scaleY).toInt().coerceIn(1, savedBitmap.height)
-            )
-
-            if (cropRect.width() <= 0 || cropRect.height() <= 0) {
-                savedBitmap.recycle()
-                return savedFile
-            }
-
-            val croppedBitmap = Bitmap.createBitmap(
-                savedBitmap,
-                cropRect.left,
-                cropRect.top,
-                cropRect.width(),
-                cropRect.height()
-            )
-            if (croppedBitmap != savedBitmap) {
-                savedBitmap.recycle()
-            }
-
-            FileOutputStream(savedFile).use { output ->
-                croppedBitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)
-            }
-            croppedBitmap.recycle()
-            savedFile
-        } catch (e: Exception) {
-            Log.e(TAG, "cropSavedEditorBitmapToImageBounds failed", e)
-            savedFile
-        }
+        try {
+            check(bounds.intersect(0, 0, snapshot.width, snapshot.height)) { "Photo outside the editor" }
+            val crop = Bitmap.createBitmap(snapshot, bounds.left, bounds.top, bounds.width(), bounds.height())
+            try {
+                val directory = File(cacheDir, "images").apply { mkdirs() }
+                val output = File.createTempFile(prefix, ".jpg", directory)
+                try {
+                    output.outputStream().use { check(crop.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+                    return output
+                } catch (e: Exception) {
+                    output.delete()
+                    throw e
+                }
+            } finally { if (crop !== snapshot) crop.recycle() }
+        } finally { snapshot.recycle() }
     }
 }

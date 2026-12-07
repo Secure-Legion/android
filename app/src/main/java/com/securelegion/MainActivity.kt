@@ -26,9 +26,6 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -46,6 +43,8 @@ import com.securelegion.database.entities.Wallet
 import com.securelegion.models.Chat
 import com.securelegion.models.Contact
 import com.securelegion.services.SolanaService
+import com.securelegion.crypto.RustBridge
+import com.securelegion.services.TorConnectionUiStatus
 import com.securelegion.services.TorService
 import com.securelegion.utils.startActivityWithSlideAnimation
 import com.securelegion.utils.applySlideInTransition
@@ -206,37 +205,6 @@ class MainActivity : BaseActivity() {
         }
 
         setContentView(R.layout.activity_main)
-
-        // Enable edge-to-edge display (important for display cutouts)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-
-        // Handle window insets for top bar and bottom navigation
-        val rootView = findViewById<View>(android.R.id.content)
-        val topBar = findViewById<View>(R.id.topBar)
-        val bottomNav = findViewById<View>(R.id.bottomNav)
-
-        ViewCompat.setOnApplyWindowInsetsListener(rootView) { view, windowInsets ->
-            val insets = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                WindowInsetsCompat.Type.displayCutout()
-            )
-
-            // Apply top inset to top bar spacer (for status bar and display cutout)
-            topBar.layoutParams = topBar.layoutParams.apply {
-                height = insets.top
-            }
-
-            // Move bottom nav pill ABOVE system bars (margin, not padding)
-            // Padding would squish icons inside the fixed-height pill;
-            // margin moves the entire pill up while keeping content centered
-            val navParams = bottomNav.layoutParams as androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
-            navParams.bottomMargin = (20 * resources.displayMetrics.density).toInt() + insets.bottom
-            bottomNav.layoutParams = navParams
-
-            Log.d("MainActivity", "Applied window insets - top: ${insets.top}, bottom: ${insets.bottom}, left: ${insets.left}, right: ${insets.right}")
-
-            windowInsets
-        }
 
         Log.d("MainActivity", "onCreate - initializing views")
 
@@ -501,22 +469,19 @@ class MainActivity : BaseActivity() {
                                 android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED
                             ) == true
 
-                            val bootstrapPercent = try { com.securelegion.crypto.RustBridge.getBootstrapStatus() } catch (_: Exception) { 0 }
-                            val circuitsEstablished = try { com.securelegion.crypto.RustBridge.getCircuitEstablished() } catch (_: Exception) { 0 }
-                            val hsPublisherStatus = try { com.securelegion.crypto.RustBridge.getHsPublisherStatus() } catch (_: Exception) { null }
-                            val isConnected = TorConnectionReadiness.isConnected(
-                                hasValidatedInternet = hasValidatedInternet,
-                                bootstrapPercent = bootstrapPercent,
-                                circuitsEstablished = circuitsEstablished,
-                                hsPublisherStatus = hsPublisherStatus
+                            val bootstrap = TorService.getBootstrapPercent()
+                            val circuits = try { com.securelegion.crypto.RustBridge.getCircuitEstablished() }
+                                catch (_: Exception) { 0 }
+                            val transportConnected = TorConnectionUiStatus.isConnected(
+                                state, hasValidatedInternet, bootstrap, circuits,
+                                TorService.getTransportGate()?.isOpenNow() == true
                             )
-
                             baseLabel = when {
                                 !hasValidatedInternet -> {
                                     statusDot?.setBackgroundResource(R.drawable.status_dot_red)
                                     "Offline"
                                 }
-                                isConnected -> {
+                                transportConnected -> {
                                     statusDot?.setBackgroundResource(R.drawable.status_dot_green)
                                     "Connected"
                                 }
@@ -562,10 +527,6 @@ class MainActivity : BaseActivity() {
         val state = TorService.getCurrentTorState()
         val bootstrapPercent = TorService.getBootstrapPercent()
 
-        val torSettings = getSharedPreferences("tor_settings", MODE_PRIVATE)
-        val bridgeType = torSettings.getString("bridge_type", "none") ?: "none"
-        val usingBridges = bridgeType != "none"
-
         banner.text = when (state) {
             TorService.TorState.RUNNING -> {
                 val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
@@ -575,19 +536,22 @@ class MainActivity : BaseActivity() {
                 ) == true
 
                 val circuitsEstablished = try { com.securelegion.crypto.RustBridge.getCircuitEstablished() } catch (_: Exception) { 0 }
-                val hsPublisherStatus = try { com.securelegion.crypto.RustBridge.getHsPublisherStatus() } catch (_: Exception) { null }
-                val isConnected = TorConnectionReadiness.isConnected(
-                    hasValidatedInternet = hasValidatedInternet,
-                    bootstrapPercent = bootstrapPercent,
-                    circuitsEstablished = circuitsEstablished,
-                    hsPublisherStatus = hsPublisherStatus
+                val hasTransportReady = TorConnectionUiStatus.isConnected(
+                    state, hasValidatedInternet, bootstrapPercent, circuitsEstablished,
+                    TorService.getTransportGate()?.isOpenNow() == true
                 )
-                val hasTransportReady = bootstrapPercent >= 100 && circuitsEstablished >= 1
 
                 when {
                     !hasValidatedInternet -> "Tor offline"
-                    isConnected -> if (usingBridges) "Tor connected via bridges" else "Tor connected"
-                    hasTransportReady -> "Publishing Tor service..."
+                    hasTransportReady -> {
+                        val publisherStatus = try { RustBridge.getHsPublisherStatus() } catch (_: Exception) { null }
+                        val published = TorConnectionReadiness.isPublished(
+                            hasValidatedInternet, bootstrapPercent, circuitsEstablished, publisherStatus
+                        )
+                        val proofMs = try { RustBridge.getLastTorProofMs() } catch (_: Exception) { 0L }
+                        val receivable = published && proofMs > 0 && proofMs >= TorService.getLastNetworkChangeMs()
+                        getString(TorConnectionUiStatus.connectedBanner(receivable))
+                    }
                     else -> "Connecting to Tor..."
                 }
             }
@@ -1552,9 +1516,16 @@ class MainActivity : BaseActivity() {
     }
 
     private fun confirmLeaveGroup(group: com.securelegion.database.entities.Group) {
+        val keyManager = KeyManager.getInstance(this)
+        val db = SecureLegionDatabase.getInstance(this,
+            keyManager.getDatabasePassphrase())
+        val delegated = com.securelegion.database.DelegatedGroupStateStore(db)
+            .isAdopted(group.groupId)
         val dialog = GlassDialog.builder(this)
             .setTitle("Leave Group")
-            .setMessage("Are you sure you want to leave \"${group.name}\"? This will remove you from the group and delete it from your device.")
+            .setMessage(if (delegated)
+                "Leave \"${group.name}\"? Your history stays on this device while the signed leave notice is delivered."
+                else "Are you sure you want to leave \"${group.name}\"? This will remove you from the group and delete it from your device.")
             .setPositiveButton("Leave") { _, _ ->
                 leaveGroup(group)
             }
@@ -1566,10 +1537,23 @@ class MainActivity : BaseActivity() {
     private fun leaveGroup(group: com.securelegion.database.entities.Group) {
         lifecycleScope.launch {
             try {
-                val mgr = com.securelegion.services.CrdtGroupManager.getInstance(this@MainActivity)
                 val keyManager = KeyManager.getInstance(this@MainActivity)
 
                 withContext(Dispatchers.IO) {
+                    val db = SecureLegionDatabase.getInstance(this@MainActivity,
+                        keyManager.getDatabasePassphrase())
+                    val delegated = com.securelegion.database.DelegatedGroupStateStore(db)
+                    if (delegated.isAdopted(group.groupId)) {
+                        val identity = com.securelegion.crypto.LocalDeviceIdentity
+                            .loadExisting(this@MainActivity)
+                        try {
+                            delegated.leaveGroup(group.groupId,
+                                keyManager.getSigningPublicKey(), identity)
+                        } finally { identity.close() }
+                        return@withContext
+                    }
+                    val mgr = com.securelegion.services.CrdtGroupManager
+                        .getInstance(this@MainActivity)
                     // Try to broadcast MemberRemove so other members know we left.
                     // Don't block local cleanup on failure — we're leaving regardless.
                     try {

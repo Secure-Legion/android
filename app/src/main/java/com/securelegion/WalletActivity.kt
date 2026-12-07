@@ -9,9 +9,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.securelegion.crypto.KeyManager
@@ -40,7 +37,6 @@ class WalletActivity : AppCompatActivity() {
             return
         }
         setContentView(R.layout.activity_wallet)
-        configureInsets()
         setupUi()
         loadWallet()
     }
@@ -48,24 +44,6 @@ class WalletActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         loadWallet()
-    }
-
-    private fun configureInsets() {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        val root = findViewById<View>(android.R.id.content)
-        val bottomNav = findViewById<View>(R.id.bottomNav)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-            )
-            bottomNav.setPadding(
-                bottomNav.paddingLeft,
-                bottomNav.paddingTop,
-                bottomNav.paddingRight,
-                bars.bottom
-            )
-            insets
-        }
     }
 
     private fun setupUi() {

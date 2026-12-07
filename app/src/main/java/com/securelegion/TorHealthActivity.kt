@@ -220,9 +220,8 @@ class TorHealthActivity : AppCompatActivity() {
             } else {
                 startService(intent)
             }
-            // Re-arm the periodic health safety net after Tor is enabled. User-facing
-            // connectivity is derived from live transport and publisher state, while
-            // proof timestamps remain internal diagnostics.
+            // Re-arm the periodic health check after Tor is enabled. Its self-test
+            // supplies the fresh inbound proof used by the home status banner.
             try {
                 com.securelegion.workers.TorHealthMonitorWorker.schedulePeriodicCheck(this)
             } catch (e: Throwable) {
@@ -262,12 +261,12 @@ class TorHealthActivity : AppCompatActivity() {
             val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork)
             val hasInternet = capabilities?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 
-            val hsPublisherStatus = try { RustBridge.getHsPublisherStatus() } catch (_: Throwable) { null }
-            val isLive = TorConnectionReadiness.isConnected(
-                hasValidatedInternet = hasInternet,
-                bootstrapPercent = bootstrapPercent,
-                circuitsEstablished = circuitsEstablished,
-                hsPublisherStatus = hsPublisherStatus
+            // The own-onion self-test proves inbound reachability, which is separate
+            // from whether the Tor transport is connected. The gate closes on a
+            // network change and reopens after the live transport health check.
+            val isLive = com.securelegion.services.TorConnectionUiStatus.isConnected(
+                TorService.getCurrentTorState(), hasInternet, bootstrapPercent,
+                circuitsEstablished, TorService.getTransportGate()?.isOpenNow() == true
             )
             val isConnecting = hasInternet && !isLive
 

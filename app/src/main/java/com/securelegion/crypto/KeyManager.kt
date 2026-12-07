@@ -850,9 +850,18 @@ class KeyManager private constructor(context: Context) {
     fun storeUsername(username: String) {
         encryptedPrefs.edit {
             putString("username", username)
+            putLong("username_changed_at_ms", System.currentTimeMillis())
         }
-        Log.i(TAG, "Stored username: $username")
+        com.securelegion.sync.DeviceSyncAccountSettingsPublisher.wake()
+        Log.i(TAG, "Stored username")
     }
+
+    fun storeUsernameFromDeviceSync(username: String) {
+        encryptedPrefs.edit { putString("username", username) }
+    }
+
+    fun getUsernameChangedAtMs(): Long =
+        encryptedPrefs.getLong("username_changed_at_ms", 0L)
 
     /**
      * Get stored username
@@ -2361,8 +2370,17 @@ class KeyManager private constructor(context: Context) {
      * Empty strings and already-encrypted strings (starting with "ENC1:") are returned unchanged.
      */
     fun encryptMessageContent(plaintext: String): String {
+        return encryptMessageContentInternal(plaintext, false)
+    }
+
+    /** A remote device supplies plaintext, including strings beginning with ENC1:. */
+    fun encryptDeviceSyncContent(plaintext: String): String {
+        return encryptMessageContentInternal(plaintext, true)
+    }
+
+    private fun encryptMessageContentInternal(plaintext: String, force: Boolean): String {
         if (plaintext.isEmpty()) return plaintext
-        if (plaintext.startsWith("ENC1:")) return plaintext // Double-encrypt guard
+        if (!force && plaintext.startsWith("ENC1:")) return plaintext // Double-encrypt guard
         var key: ByteArray? = null
         try {
             key = getMessageContentEncryptionKey()

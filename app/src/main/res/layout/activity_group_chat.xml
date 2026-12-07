@@ -242,6 +242,7 @@
             <!-- Message Input -->
             <EditText
                 android:id="@+id/messageInput"
+                android:imeOptions="flagNoExtractUi"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"

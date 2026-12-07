@@ -2,6 +2,7 @@
 
 import com.securelegion.utils.GlassBottomSheetDialog
 import com.securelegion.utils.GlassDialog
+import com.securelegion.utils.ChatPhoto
 
 import android.Manifest
 import android.content.BroadcastReceiver
@@ -9,10 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -39,9 +36,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -69,9 +63,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.securelegion.database.entities.ed25519PublicKeyBytes
 import com.securelegion.database.entities.x25519PublicKeyBytes
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -79,7 +71,7 @@ import com.vanniktech.emoji.google.GoogleEmojiProvider
 import com.vanniktech.emoji.EmojiManager
 import com.securelegion.views.MediaKeyboardView
 
-class ChatActivity : BaseActivity() {
+class ChatActivity : BaseActivity(), KeyboardVisibilityListener {
 
     companion object {
         private const val TAG = "ChatActivity"
@@ -89,9 +81,6 @@ class ChatActivity : BaseActivity() {
         private const val PERMISSION_REQUEST_CODE = 100
         private const val CAMERA_PERMISSION_REQUEST_CODE = 101
         private const val GALLERY_PERMISSION_REQUEST_CODE = 102
-        private const val MAX_IMAGE_WIDTH = 1920 // 1080p width
-        private const val MAX_IMAGE_HEIGHT = 1080 // 1080p height
-        private const val JPEG_QUALITY = 85 // Good quality, reasonable size
 
         /** Contact ID currently visible in ChatActivity, or -1 if not open. */
         @Volatile
@@ -164,6 +153,9 @@ class ChatActivity : BaseActivity() {
     private val loadMessagesHandler = Handler(Looper.getMainLooper())
     private var pendingLoadMessagesRunnable: Runnable? = null
     private val LOAD_MESSAGES_DEBOUNCE_MS = 150L
+    private val loadGeneration = java.util.concurrent.atomic.AtomicLong()
+    /** Main-thread-only unsaved bubbles, reconciled by stable saved message IDs. */
+    private val optimisticMessages = LinkedHashMap<String, com.securelegion.database.entities.Message>()
 
     // Voice recording
     private lateinit var voiceRecorder: VoiceRecorder
@@ -174,7 +166,6 @@ class ChatActivity : BaseActivity() {
 
     // Image capture
     private var cameraPhotoUri: Uri? = null
-    private var cameraPhotoFile: File? = null
     private var isWaitingForCameraGallery = false // Prevent auto-lock during external camera/gallery
 
     // Voice call
@@ -188,10 +179,7 @@ class ChatActivity : BaseActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == RESULT_OK) {
-            val filePath = result.data?.getStringExtra(ImagePreviewActivity.RESULT_IMAGE_URI)
-            if (filePath != null) {
-                handleEditedImage(filePath)
-            }
+            ImagePreviewActivity.resultFile(this, result.data)?.let(::handleEditedImage)
         }
     }
 
@@ -213,9 +201,9 @@ class ChatActivity : BaseActivity() {
         // DON'T clear isWaitingForCameraGallery here - let onResume() clear it
         // after preventing auto-lock (callback runs before onResume)
 
-        if (success && cameraPhotoUri != null) {
-            launchImagePreview(cameraPhotoUri!!)
-        }
+        val captured = cameraPhotoUri
+        cameraPhotoUri = null
+        if (success && captured != null) launchImagePreview(captured)
     }
 
 
@@ -289,8 +277,18 @@ class ChatActivity : BaseActivity() {
         }
     }
 
+    override fun onKeyboardVisibilityChanged(visible: Boolean) {
+        if (visible) findViewById<View>(R.id.messagesRecyclerView).post { scrollToBottom(smooth = true) }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        cameraPhotoUri?.let { outState.putString("pendingPhotoCapture", it.toString()) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        cameraPhotoUri = savedInstanceState?.getString("pendingPhotoCapture")?.let(Uri::parse)
 
         // Install Google emoji provider (must be called before any emoji rendering)
         EmojiManager.install(GoogleEmojiProvider())
@@ -311,32 +309,18 @@ class ChatActivity : BaseActivity() {
             }
         })
 
-        // Enable edge-to-edge display (important for display cutouts)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-
-        // Handle window insets for header and message input container
-        val rootView = findViewById<View>(android.R.id.content)
         val chatHeader = findViewById<View>(R.id.chatHeader)
         pinnedBanner = findViewById(R.id.pinnedBanner)
         pinnedBannerText = findViewById(R.id.pinnedBannerText)
         pinnedBannerClose = findViewById(R.id.pinnedBannerClose)
         val messageInputContainer = findViewById<View>(R.id.messageInputContainer)
         val recyclerView = findViewById<RecyclerView>(R.id.messagesRecyclerView)
-        var wasImeVisible = false
-        val headerBasePaddingLeft = chatHeader.paddingLeft
-        val headerBasePaddingTop = chatHeader.paddingTop
-        val headerBasePaddingRight = chatHeader.paddingRight
-        val headerBasePaddingBottom = chatHeader.paddingBottom
-
         // Header floats above messages for glass effect
         chatHeader.elevation = 8 * resources.displayMetrics.density
 
-        // Track current keyboard inset so the layout listener can use it
-        var currentBottomInset = 0
-
         // Update RecyclerView padding based on header + input bar + any visible bottom panel
         fun updateRecyclerPadding() {
-            val inputContentHeight = messageInputContainer.height - messageInputContainer.paddingBottom
+            val inputContentHeight = messageInputContainer.height
             val bottomMargin = (28 * resources.displayMetrics.density).toInt() // 12dp margin + 16dp breathing
             val panelHeight = if (isAttachmentPanelVisible && ::attachmentPanel.isInitialized) attachmentPanel.height
                               else if (isMediaKeyboardVisible) findViewById<View>(R.id.mediaKeyboardPanel)?.height ?: 0
@@ -346,7 +330,7 @@ class ChatActivity : BaseActivity() {
                 recyclerView.paddingLeft,
                 chatHeader.height + pinnedHeight,
                 recyclerView.paddingRight,
-                currentBottomInset + inputContentHeight + bottomMargin + panelHeight
+                inputContentHeight + bottomMargin + panelHeight
             )
         }
 
@@ -359,53 +343,6 @@ class ChatActivity : BaseActivity() {
         }
         messageInputContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             updateRecyclerPadding()
-        }
-
-        ViewCompat.setOnApplyWindowInsetsListener(rootView) { view, windowInsets ->
-            val systemInsets = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                WindowInsetsCompat.Type.displayCutout()
-            )
-
-            // Get IME (keyboard) insets
-            val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
-            val imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
-
-            // Apply top inset to header (for status bar and display cutout)
-            chatHeader.setPadding(
-                headerBasePaddingLeft + systemInsets.left,
-                headerBasePaddingTop + systemInsets.top,
-                headerBasePaddingRight + systemInsets.right,
-                headerBasePaddingBottom
-            )
-
-            // Apply bottom inset to message input container
-            // Use IME inset when keyboard is visible, system nav bar inset otherwise
-            currentBottomInset = if (imeVisible) {
-                imeInsets.bottom
-            } else {
-                systemInsets.bottom
-            }
-
-            messageInputContainer.setPadding(
-                messageInputContainer.paddingLeft,
-                messageInputContainer.paddingTop,
-                messageInputContainer.paddingRight,
-                currentBottomInset
-            )
-
-            // Also update RV padding immediately (layout listener will refine after measure)
-            updateRecyclerPadding()
-
-            // Scroll to bottom when keyboard just appeared
-            if (imeVisible && !wasImeVisible) {
-                recyclerView.post { scrollToBottom(smooth = true) }
-            }
-            wasImeVisible = imeVisible
-
-            Log.d("ChatActivity", "Insets - System bottom: ${systemInsets.bottom}, IME bottom: ${imeInsets.bottom}, IME visible: $imeVisible, Applied bottom: $currentBottomInset")
-
-            windowInsets
         }
 
         // Get contact info from intent
@@ -573,7 +510,7 @@ class ChatActivity : BaseActivity() {
             // Cancel all message notifications for this contact
             for (sbn in notificationManager.activeNotifications) {
                 if (sbn.notification.group == messageGroup) {
-                    notificationManager.cancel(sbn.id)
+                    notificationManager.cancel(sbn.tag, sbn.id)
                 }
             }
 
@@ -728,7 +665,9 @@ class ChatActivity : BaseActivity() {
 
             // PHASE 1.1/1.2: Stable IDs now working, re-enable animations
             // DiffUtil with stable messageIds = smooth item transitions
-            itemAnimator = androidx.recyclerview.widget.DefaultItemAnimator()
+            itemAnimator = androidx.recyclerview.widget.DefaultItemAnimator().apply {
+                supportsChangeAnimations = false
+            }
 
             // Add scroll listener to hide revealed timestamps when scrolling
             addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -1141,11 +1080,9 @@ class ChatActivity : BaseActivity() {
             sendStickerMessage(assetPath)
         }
 
-        mediaKeyboardPanel.setOnGifSelectedListener { gifBytes ->
+        mediaKeyboardPanel.setOnGifSelectedListener { uri ->
             hideMediaKeyboard()
-            // Send raw GIF bytes via the image pipeline (matches iOS parity).
-            // No compression — preserves animation frames.
-            sendImageMessage(gifBytes)
+            launchImagePreview(uri)
         }
 
         mediaKeyboardPanel.setOnSwipeDismissListener {
@@ -1303,12 +1240,12 @@ class ChatActivity : BaseActivity() {
             val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val imageFileName = "JPEG_${timeStamp}_"
             val storageDir = getExternalFilesDir(Environment.DIRECTORY_PICTURES)
-            cameraPhotoFile = File.createTempFile(imageFileName, ".jpg", storageDir)
+            val cameraPhotoFile = File.createTempFile(imageFileName, ".jpg", storageDir)
 
             cameraPhotoUri = FileProvider.getUriForFile(
                 this,
                 "${packageName}.fileprovider",
-                cameraPhotoFile!!
+                cameraPhotoFile
             )
 
             // Set flag to prevent auto-lock when returning from external camera app
@@ -1364,252 +1301,28 @@ class ChatActivity : BaseActivity() {
         imagePreviewLauncher.launch(intent)
     }
 
-    private fun handleEditedImage(filePath: String) {
+    private fun handleEditedImage(file: File) {
         lifecycleScope.launch {
             try {
-                ThemedToast.show(this@ChatActivity, "Sending image...")
-
-                val compressedImageData = withContext(Dispatchers.IO) {
-                    compressImageFromFile(filePath)
+                val photo = withContext(Dispatchers.IO) {
+                    try {
+                        check(file.length() in 1L..ChatPhoto.MAX_BYTES.toLong()) { "Could not read the prepared image" }
+                        file.readBytes()
+                    } finally {
+                        file.delete()
+                    }
                 }
-
-                if (compressedImageData == null) {
-                    ThemedToast.show(this@ChatActivity, "Failed to process image")
-                    return@launch
-                }
-
-                val imageSizeKB = compressedImageData.size / 1024
-                Log.d(TAG, "Edited image size: ${imageSizeKB}KB")
-
-                if (imageSizeKB > 4096) {
-                    ThemedToast.show(this@ChatActivity, "Image too large (${imageSizeKB}KB). Max 4MB.")
-                    return@launch
-                }
-
-                sendImageMessage(compressedImageData)
-
+                sendImageMessage(photo)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to send edited image", e)
-                ThemedToast.show(this@ChatActivity, "Failed to send image: ${e.message}")
+                Log.e(TAG, "Failed to prepare the confirmed photo", e)
+                ThemedToast.show(this@ChatActivity, e.message ?: "Could not prepare photo")
             }
         }
-    }
-
-    private fun handleSelectedImage(uri: Uri) {
-        lifecycleScope.launch {
-            try {
-                ThemedToast.show(this@ChatActivity, "Processing image...")
-
-                val compressedImageData = withContext(Dispatchers.IO) {
-                    compressImage(uri)
-                }
-
-                if (compressedImageData == null) {
-                    ThemedToast.show(this@ChatActivity, "Failed to process image")
-                    return@launch
-                }
-
-                val imageSizeKB = compressedImageData.size / 1024
-                Log.d(TAG, "Compressed image size: ${imageSizeKB}KB")
-
-                if (imageSizeKB > 4096) {
-                    ThemedToast.show(this@ChatActivity, "Image too large (${imageSizeKB}KB). Max 4MB.")
-                    return@launch
-                }
-
-                // Send the image message
-                sendImageMessage(compressedImageData)
-
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to handle image", e)
-                ThemedToast.show(this@ChatActivity, "Failed to send image: ${e.message}")
-            }
-        }
-    }
-
-    private fun compressImage(uri: Uri): ByteArray? {
-        try {
-            // GIF short-circuit: detect by magic bytes and return raw to preserve animation.
-            // BitmapFactory would decode to first frame only — kills the animation.
-            val gifCheck = contentResolver.openInputStream(uri)?.use { stream ->
-                val header = ByteArray(4)
-                val read = stream.read(header)
-                if (read >= 4 &&
-                    header[0] == 0x47.toByte() && header[1] == 0x49.toByte() &&
-                    header[2] == 0x46.toByte() && header[3] == 0x38.toByte()) {
-                    // It's a GIF — read the entire file and return raw
-                    val rest = stream.readBytes()
-                    header + rest
-                } else null
-            }
-            if (gifCheck != null) {
-                if (gifCheck.size > 4_194_304) {
-                    Log.w(TAG, "GIF too large: ${gifCheck.size / 1024}KB")
-                    return null
-                }
-                Log.d(TAG, "GIF detected — sending raw (${gifCheck.size / 1024}KB)")
-                return gifCheck
-            }
-
-            // Get input stream
-            val inputStream = contentResolver.openInputStream(uri) ?: return null
-
-            // Decode bounds first
-            val options = BitmapFactory.Options().apply {
-                inJustDecodeBounds = true
-            }
-            BitmapFactory.decodeStream(inputStream, null, options)
-            inputStream.close()
-
-            // Calculate sample size for downscaling (use minimal downsampling)
-            val (width, height) = options.outWidth to options.outHeight
-            var sampleSize = 1
-            // Only downsample if image is significantly larger than target
-            // Use sampleSize that keeps image at least as large as target dimensions
-            while (width / (sampleSize * 2) >= MAX_IMAGE_WIDTH && height / (sampleSize * 2) >= MAX_IMAGE_HEIGHT) {
-                sampleSize *= 2
-            }
-
-            // Decode with sample size
-            val decodeOptions = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-            }
-            val newInputStream = contentResolver.openInputStream(uri) ?: return null
-            var bitmap = BitmapFactory.decodeStream(newInputStream, null, decodeOptions)
-            newInputStream.close()
-
-            if (bitmap == null) return null
-
-            // Handle EXIF rotation
-            bitmap = rotateImageIfRequired(uri, bitmap)
-
-            // Scale to exact 720p if needed
-            bitmap = scaleBitmap(bitmap, MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT)
-
-            // Compress to JPEG
-            // SECURITY: Bitmap.compress() creates a fresh JPEG with NO EXIF metadata.
-            // All sensitive metadata (GPS, device info, timestamps) from the original
-            // image is stripped. Only pixel data is transmitted over Tor.
-            val outputStream = ByteArrayOutputStream()
-            bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, outputStream)
-            bitmap.recycle()
-
-            return outputStream.toByteArray()
-        } catch (e: Exception) {
-            Log.e(TAG, "Image compression failed", e)
-            return null
-        }
-    }
-
-    private fun compressImageFromFile(filePath: String): ByteArray? {
-        try {
-            val file = java.io.File(filePath)
-            if (!file.exists() || file.length() == 0L) {
-                Log.e(TAG, "Edited image file missing or empty: $filePath")
-                return null
-            }
-            Log.d(TAG, "compressImageFromFile: path=$filePath, size=${file.length()}")
-
-            // Decode bounds
-            val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(filePath, boundsOptions)
-
-            val (width, height) = boundsOptions.outWidth to boundsOptions.outHeight
-            if (width <= 0 || height <= 0) {
-                Log.e(TAG, "Failed to decode bounds from file: ${width}x${height}")
-                return null
-            }
-
-            var sampleSize = 1
-            while (width / (sampleSize * 2) >= MAX_IMAGE_WIDTH && height / (sampleSize * 2) >= MAX_IMAGE_HEIGHT) {
-                sampleSize *= 2
-            }
-
-            // Decode actual bitmap
-            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            var bitmap = BitmapFactory.decodeFile(filePath, decodeOptions) ?: return null
-
-            // Scale if needed
-            bitmap = scaleBitmap(bitmap, MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT)
-
-            // Compress to JPEG (strips EXIF metadata)
-            val outputStream = java.io.ByteArrayOutputStream()
-            bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, outputStream)
-            bitmap.recycle()
-
-            val result = outputStream.toByteArray()
-            Log.d(TAG, "compressImageFromFile: output ${result.size} bytes")
-            return result
-        } catch (e: Exception) {
-            Log.e(TAG, "compressImageFromFile failed", e)
-            return null
-        }
-    }
-
-    private fun rotateImageIfRequired(uri: Uri, bitmap: Bitmap): Bitmap {
-        try {
-            val inputStream = contentResolver.openInputStream(uri) ?: return bitmap
-            val exif = ExifInterface(inputStream)
-            inputStream.close()
-
-            val orientation = exif.getAttributeInt(
-                ExifInterface.TAG_ORIENTATION,
-                ExifInterface.ORIENTATION_NORMAL
-            )
-
-            val rotationDegrees = when (orientation) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                else -> return bitmap
-            }
-
-            val matrix = Matrix()
-            matrix.postRotate(rotationDegrees)
-            val rotatedBitmap = Bitmap.createBitmap(
-                bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true
-            )
-            if (rotatedBitmap != bitmap) {
-                bitmap.recycle()
-            }
-            return rotatedBitmap
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to check EXIF rotation", e)
-            return bitmap
-        }
-    }
-
-    private fun scaleBitmap(bitmap: Bitmap, maxWidth: Int, maxHeight: Int): Bitmap {
-        val width = bitmap.width
-        val height = bitmap.height
-
-        if (width <= maxWidth && height <= maxHeight) {
-            return bitmap
-        }
-
-        val ratio = minOf(maxWidth.toFloat() / width, maxHeight.toFloat() / height)
-        val newWidth = (width * ratio).toInt()
-        val newHeight = (height * ratio).toInt()
-
-        // Use high-quality scaling with FILTER_BITMAP flag
-        val scaledBitmap = Bitmap.createScaledBitmap(bitmap, newWidth, newHeight, true)
-        if (scaledBitmap != bitmap) {
-            bitmap.recycle()
-        }
-
-        Log.d(TAG, "Scaled image from ${width}x${height} to ${newWidth}x${newHeight}")
-        return scaledBitmap
     }
 
     private fun sendImageMessage(imageData: ByteArray) {
-        // Enforce 1.5 MB cap (matches iOS parity — image + GIF wire limit)
-        val maxImageBytes = 1_572_864
-        if (imageData.size > maxImageBytes) {
-            ThemedToast.show(this, "Image too large (max 1.5 MB)")
-            Log.w(TAG, "Image rejected: ${imageData.size} bytes > $maxImageBytes")
-            return
-        }
-
         lifecycleScope.launch {
             try {
                 val imageBase64 = Base64.encodeToString(imageData, Base64.NO_WRAP)
@@ -1621,17 +1334,19 @@ class ChatActivity : BaseActivity() {
                     contactId = contactId,
                     imageBase64 = imageBase64,
                     onMessageSaved = { savedMessage ->
-                        // Update UI immediately when message is saved
                         runOnUiThread {
-                            lifecycleScope.launch {
-                                loadMessages()
+                            if (!isFinishing && !isDestroyed) {
+                                if (savedMessage.id > 0) {
+                                    messageAdapter.upsertLocalMessage(savedMessage) { scrollToBottom(smooth = true) }
+                                }
+                                lifecycleScope.launch { loadMessages() }
                             }
                         }
                     }
                 )
 
                 if (result.isSuccess) {
-                    Log.i(TAG, "Image message sent successfully")
+                    Log.i(TAG, "Image message saved for delivery")
                 } else {
                     ThemedToast.show(this@ChatActivity, "Failed to send image")
                 }
@@ -1701,29 +1416,7 @@ class ChatActivity : BaseActivity() {
 
             dialog.setContentView(view)
 
-            // Push save/close buttons below status bar so they aren't hidden behind the clock
-            dialog.window?.let { window ->
-                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
-                androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(view) { _, windowInsets ->
-                    val insets = windowInsets.getInsets(
-                        androidx.core.view.WindowInsetsCompat.Type.systemBars()
-                            or androidx.core.view.WindowInsetsCompat.Type.displayCutout()
-                    )
-                    view.findViewById<View>(R.id.closeButton).let { btn ->
-                        val lp = btn.layoutParams as android.widget.FrameLayout.LayoutParams
-                        lp.topMargin = insets.top + 16
-                        lp.marginEnd = 16
-                        btn.layoutParams = lp
-                    }
-                    view.findViewById<View>(R.id.saveImageButton).let { btn ->
-                        val lp = btn.layoutParams as android.widget.FrameLayout.LayoutParams
-                        lp.topMargin = insets.top + 16
-                        lp.marginStart = 16
-                        btn.layoutParams = lp
-                    }
-                    windowInsets
-                }
-            }
+            dialog.window?.applyContentInsets()
 
             dialog.show()
         } catch (e: Exception) {
@@ -2097,6 +1790,7 @@ class ChatActivity : BaseActivity() {
     }
 
     private suspend fun loadMessages() {
+        val generation = loadGeneration.incrementAndGet()
         try {
             Log.d(TAG, "Loading messages for contact: $contactId")
 
@@ -2238,6 +1932,10 @@ class ChatActivity : BaseActivity() {
             myReactionByMessageId = myReactionMap
 
             withContext(Dispatchers.Main) {
+                if (generation != loadGeneration.get()) return@withContext
+                val visibleMessages = (messages + optimisticMessages.values)
+                    .distinctBy { it.messageId }
+                    .sortedWith(compareBy({ it.timestamp }, { it.id }))
                 Log.d(TAG, "Updating adapter with ${messages.size} messages + ${pingsForAdapter.size} pending")
                 updatePinnedBanner(messages)
                 messageAdapter.setReactionSummaries(
@@ -2248,12 +1946,12 @@ class ChatActivity : BaseActivity() {
                 val oldItemCount = messageAdapter.itemCount
                 val wasAtBottom = lastVisiblePosition >= (oldItemCount - 1)
 
-                val totalItems = messages.size + pingsForAdapter.size
+                val totalItems = visibleMessages.size + pingsForAdapter.size
                 // Always scroll on first load (opening chat), otherwise only if at bottom or new items
                 val shouldScroll = isFirstLoad || wasAtBottom || oldItemCount < totalItems
 
                 messageAdapter.updateMessages(
-                    messages,
+                    visibleMessages,
                     pingsForAdapter,
                     showTyping
                 ) {
@@ -2409,7 +2107,7 @@ class ChatActivity : BaseActivity() {
             return
         }
 
-        Log.d(TAG, "Sending message: $messageText (self-destruct=$enableSelfDestruct, read-receipt=$enableReadReceipt)")
+        Log.d(TAG, "Sending message (self-destruct=$enableSelfDestruct, read-receipt=$enableReadReceipt)")
 
         // Clear input synchronously on main thread before any async work.
         // restartInput() MUST come before clear() — it tells the IME to discard its in-flight
@@ -2422,6 +2120,22 @@ class ChatActivity : BaseActivity() {
         val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
         imm.restartInput(messageInput)
         messageInput.text.clear()
+        val optimisticId = "pending_ui_${java.util.UUID.randomUUID()}"
+        val optimistic = com.securelegion.database.entities.Message(
+            contactId = contactId,
+            messageId = optimisticId,
+            encryptedContent = messageText,
+            isSentByMe = true,
+            timestamp = System.currentTimeMillis(),
+            status = com.securelegion.database.entities.Message.STATUS_PENDING,
+            signatureBase64 = "",
+            nonceBase64 = "",
+            messageNonce = 0,
+            replyToMessageId = currentReplyId
+        )
+        optimisticMessages[optimisticId] = optimistic
+        messageAdapter.upsertLocalMessage(optimistic) { scrollToBottom(smooth = true) }
+        val savedToDatabase = java.util.concurrent.atomic.AtomicBoolean(false)
 
         // Post to ensure the cleared-text frame renders before the send coroutine
         // runs on Main.immediate (which would otherwise delay the draw pass)
@@ -2442,17 +2156,26 @@ class ChatActivity : BaseActivity() {
                     selfDestructDurationMs = ttlSeconds?.let { (it * 1000).toLong() },
                     enableReadReceipt = enableReadReceipt,
                     onMessageSaved = { savedMessage ->
-                        // Message saved to DB - update UI immediately to show PENDING message
-                        Log.d(TAG, "Message saved to DB, updating UI immediately")
-                        lifecycleScope.launch {
-                            loadMessages()
-                            // scrollToBottom is now handled inside loadMessages() via commit callback
+                        savedToDatabase.set(true)
+                        runOnUiThread {
+                            optimisticMessages.remove(optimisticId)
+                            if (savedMessage.id > 0) {
+                                messageAdapter.upsertLocalMessage(savedMessage, optimisticId) {
+                                    scrollToBottom(smooth = true)
+                                }
+                            } else messageAdapter.removeLocalMessage(optimisticId)
+                            lifecycleScope.launch { loadMessages() }
                         }
                     }
                 )
 
                 if (result.isFailure) {
                     Log.e(TAG, "Failed to send message", result.exceptionOrNull())
+                    if (!savedToDatabase.get()) {
+                        optimisticMessages.remove(optimisticId)
+                        messageAdapter.removeLocalMessage(optimisticId)
+                        if (messageInput.text.isNullOrEmpty()) messageInput.setText(messageText)
+                    }
                 }
 
                 // After message send, enqueue the 0x13 SELF_DESTRUCT control
@@ -2480,8 +2203,12 @@ class ChatActivity : BaseActivity() {
                     }
                 }
             } catch (e: Exception) {
-                // Silent failure - message saved to database, will retry later
                 Log.e(TAG, "Failed to send message (will retry later)", e)
+                if (!savedToDatabase.get()) {
+                    optimisticMessages.remove(optimisticId)
+                    messageAdapter.removeLocalMessage(optimisticId)
+                    if (messageInput.text.isNullOrEmpty()) messageInput.setText(messageText)
+                }
 
                 // Reload messages to show the pending message (scroll handled by commit callback)
                 loadMessages()
