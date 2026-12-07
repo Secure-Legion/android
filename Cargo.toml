@@ -93,6 +93,7 @@ tor-rtcompat = { version = "0.48", features = ["tokio", "rustls"] }
 # provider pure-Rust avoids adding the AWS-LC/CMake toolchain to Android builds.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 tor-hsservice = "0.48"
+tor-guardmgr = "0.48"
 tor-proto = { version = "0.48", features = ["stream-ctrl"] }
 tor-cell = "0.48"
 tor-config-path = "0.48"

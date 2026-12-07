@@ -3516,6 +3516,7 @@ dependencies = [
  "tor-dirmgr",
  "tor-error",
  "tor-geoip",
+ "tor-guardmgr",
  "tor-hscrypto",
  "tor-hsservice",
  "tor-linkspec",

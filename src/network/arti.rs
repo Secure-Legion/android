@@ -18,6 +18,7 @@ use once_cell::sync::Lazy;
 
 use arti_client::TorClient;
 use arti_client::config::TorClientConfigBuilder;
+use tor_guardmgr::GuardMgrConfig;
 use tor_rtcompat::PreferredRuntime;
 use tor_config_path::CfgPath;
 use tor_hscrypto::pk::HsIdKeypair;
@@ -428,11 +429,16 @@ pub fn is_descriptor_fetch_failure(err: &(dyn Error + 'static)) -> bool {
         || chain.contains("HsDirFetchError")
 }
 
+struct ConfiguredArtiClient {
+    client: Arc<TorClient<PreferredRuntime>>,
+    bridges_enabled: bool,
+}
+
 /// The in-process Arti TorClient — replaces C Tor subprocess entirely.
 /// Uses Mutex<Option<>> instead of OnceCell so it can be reset on Android service restart.
 /// Android may kill the service while the process survives — ARTI_CLIENT must be clearable
 /// so initialize_arti() can create a fresh client with live circuits.
-static ARTI_CLIENT: StdMutex<Option<Arc<TorClient<PreferredRuntime>>>> = StdMutex::new(None);
+static ARTI_CLIENT: StdMutex<Option<ConfiguredArtiClient>> = StdMutex::new(None);
 
 /// Serializes Arti initialization. Without this, a second initialize call can see
 /// ARTI_CLIENT while the first call is finishing and tear down the fresh HS.
@@ -656,6 +662,7 @@ pub async fn initialize_arti(data_dir: &str) -> Result<(), Box<dyn Error + Send 
         .clear();
 
     let config = config_builder.build()?;
+    let bridges_enabled = config.bridges_enabled();
 
     // Create client without blocking on bootstrap
     BOOTSTRAP_STATUS.store(5, Ordering::SeqCst);
@@ -678,7 +685,7 @@ pub async fn initialize_arti(data_dir: &str) -> Result<(), Box<dyn Error + Send 
     // Store client early so is_arti_ready() can check BOOTSTRAP_STATUS separately
     {
         let mut guard = lock_recover(&ARTI_CLIENT);
-        *guard = Some(client_arc.clone());
+        *guard = Some(ConfiguredArtiClient { client: client_arc.clone(), bridges_enabled });
     }
 
     // Spawn progress poller — ramps up smoothly while bootstrap runs
@@ -741,8 +748,12 @@ pub async fn initialize_arti(data_dir: &str) -> Result<(), Box<dyn Error + Send 
 
 /// Get the Arti client, if initialized.
 pub fn get_arti_client() -> Option<Arc<TorClient<PreferredRuntime>>> {
-    let guard = lock_recover(&ARTI_CLIENT);
-    guard.clone()
+    lock_recover(&ARTI_CLIENT).as_ref().map(|active| active.client.clone())
+}
+
+/// Guard configuration of the installed client. Clearing the client clears its mode, too.
+pub fn active_arti_bridges_enabled() -> Option<bool> {
+    lock_recover(&ARTI_CLIENT).as_ref().map(|active| active.bridges_enabled)
 }
 
 /// Check if Arti is initialized and bootstrapped.
@@ -996,7 +1007,7 @@ pub async fn arti_connect_to_onion(
     onion_address: &str,
     port: u16,
 ) -> Result<ArtiStream, Box<dyn Error + Send + Sync>> {
-    let client = lock_recover(&ARTI_CLIENT).clone().ok_or("Arti not initialized")?;
+    let client = get_arti_client().ok_or("Arti not initialized")?;
     let started = std::time::Instant::now();
     log::info!(
         "Arti: connecting to {}:{} (single attempt) status=[{}]",
@@ -1043,7 +1054,7 @@ async fn arti_connect_to_onion_legacy(
     onion_address: &str,
     port: u16,
 ) -> Result<ArtiStream, Box<dyn Error + Send + Sync>> {
-    let client = lock_recover(&ARTI_CLIENT).clone().ok_or("Arti not initialized")?;
+    let client = get_arti_client().ok_or("Arti not initialized")?;
 
     const MAX_RETRIES: u32 = 3;
     const BACKOFF_SECS: [u64; 3] = [5, 10, 20];
@@ -1495,7 +1506,7 @@ impl ArtiStream {
 pub async fn create_onion_service(
     ed25519_seed: &[u8; 32],
 ) -> Result<String, Box<dyn Error + Send + Sync>> {
-    let client = lock_recover(&ARTI_CLIENT).clone().ok_or("Arti not initialized")?;
+    let client = get_arti_client().ok_or("Arti not initialized")?;
 
     // Compute expected .onion address from seed (for verification)
     let expected_addr = super::tor::compute_onion_address_from_ed25519_seed(ed25519_seed);
@@ -2056,7 +2067,7 @@ async fn handle_arti_incoming(
 pub async fn http_get_via_arti(url: &str) -> Result<String, Box<dyn Error + Send + Sync>> {
     use futures::io::{AsyncReadExt as FuturesReadExt, AsyncWriteExt as FuturesWriteExt};
 
-    let client = lock_recover(&ARTI_CLIENT).clone().ok_or("Arti not initialized")?;
+    let client = get_arti_client().ok_or("Arti not initialized")?;
 
     // Parse URL to extract host and path
     let (host, port, path, is_https) = parse_url(url)?;
@@ -2093,7 +2104,7 @@ pub async fn http_get_via_arti(url: &str) -> Result<String, Box<dyn Error + Send
 pub async fn http_post_via_arti(url: &str, body: &str) -> Result<String, Box<dyn Error + Send + Sync>> {
     use futures::io::{AsyncReadExt as FuturesReadExt, AsyncWriteExt as FuturesWriteExt};
 
-    let client = lock_recover(&ARTI_CLIENT).clone().ok_or("Arti not initialized")?;
+    let client = get_arti_client().ok_or("Arti not initialized")?;
 
     let (host, port, path, is_https) = parse_url(url)?;
     let connect_port = if is_https { port.unwrap_or(443) } else { port.unwrap_or(80) };
@@ -2136,9 +2147,8 @@ pub async fn http_post_via_arti(url: &str, body: &str) -> Result<String, Box<dyn
 /// Do NOT use for: network changes (dead transport) — use notify_network_changed() instead.
 pub fn send_newnym() {
     let mut guard = lock_recover(&ARTI_CLIENT);
-    if let Some(ref client) = *guard {
-        let isolated = client.isolated_client();
-        *guard = Some(isolated);
+    if let Some(active) = guard.as_mut() {
+        active.client = active.client.isolated_client();
         log::info!("Arti: NEWNYM — swapped to isolated client (fresh circuits for new connections)");
     } else {
         log::warn!("Arti: NEWNYM requested but client not initialized");
@@ -2295,7 +2305,7 @@ pub fn shutdown_arti() {
 pub async fn create_voice_onion_service(
     ed25519_seed: &[u8; 32],
 ) -> Result<String, Box<dyn Error + Send + Sync>> {
-    let client = lock_recover(&ARTI_CLIENT).clone().ok_or("Arti not initialized")?;
+    let client = get_arti_client().ok_or("Arti not initialized")?;
 
     let expected_addr = super::tor::compute_onion_address_from_ed25519_seed(ed25519_seed);
     log::info!("Arti: creating voice onion service, expected address: {}", expected_addr);
@@ -2359,7 +2369,7 @@ pub async fn create_voice_onion_service(
 pub async fn create_friend_request_onion_service(
     ed25519_seed: &[u8; 32],
 ) -> Result<String, Box<dyn Error + Send + Sync>> {
-    let client = lock_recover(&ARTI_CLIENT).clone().ok_or("Arti not initialized")?;
+    let client = get_arti_client().ok_or("Arti not initialized")?;
 
     let expected_addr = super::tor::compute_onion_address_from_ed25519_seed(ed25519_seed);
     log::info!("Arti: creating friend-request onion service, expected address: {}", expected_addr);
@@ -2674,7 +2684,7 @@ pub fn stop_fr_listener() {
 pub async fn create_device_onion_service(
     ed25519_seed: &[u8; 32],
 ) -> Result<String, Box<dyn Error + Send + Sync>> {
-    let client = lock_recover(&ARTI_CLIENT).clone().ok_or("Arti not initialized")?;
+    let client = get_arti_client().ok_or("Arti not initialized")?;
     let address = super::tor::compute_onion_address_from_ed25519_seed(ed25519_seed);
     let nickname_text = format!("sl-dev-{}", &address[..12]);
     let ed = tor_llcrypto::pk::ed25519::Keypair::from_bytes(ed25519_seed);
