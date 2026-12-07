@@ -16,6 +16,7 @@ import com.securelegion.sync.DeviceChatPayloadStore
 import com.securelegion.sync.DeviceTransportFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -64,7 +65,7 @@ internal class DeviceChatTransportRuntime(
             val peer = roster.authorizedPeer(frame.senderAccount, frame.senderDeviceId, 1) ?: return@repeat
             val inline = handle != 0L && RustBridge.verifySignature(frame.replyOffer(),
                 packet.copyOfRange(8, 72), peer.signingKey)
-            val wire = process(frame, inline) ?: return@repeat
+            val wire = process(scope, frame, inline) ?: return@repeat
             if (inline) {
                 val response = DeviceTransportFrame.parse(wire)
                 scope.launch {
@@ -78,7 +79,7 @@ internal class DeviceChatTransportRuntime(
         }
     }
 
-    private fun process(frame: DeviceTransportFrame, inline: Boolean): ByteArray? {
+    internal fun process(scope: CoroutineScope, frame: DeviceTransportFrame, inline: Boolean): ByteArray? {
         when (frame.kind) {
             DeviceTransportFrame.Kind.SESSION_REQUEST -> {
                 val prekey = transport.acceptRequest(frame, identity)
@@ -92,11 +93,21 @@ internal class DeviceChatTransportRuntime(
             DeviceTransportFrame.Kind.PREKEY -> transport.acceptPrekey(frame, identity)
             DeviceTransportFrame.Kind.DATA -> {
                 var changed = false
+                var newMessageId: String? = null
                 val reply = transport.acceptData(frame, identity, { transaction, logical, body ->
-                    val ready = payloads.apply(transaction, frame.senderAccount, logical, body)
+                    val ready = payloads.apply(transaction, frame.senderAccount, logical, body) {
+                        newMessageId = logical
+                    }
                     changed = true
                     ready
                 }, allowRepair = inline)
+                newMessageId?.let { messageId ->
+                    scope.launch(Dispatchers.IO) {
+                        try { DirectMessageNotifications.showCommitted(context, db, primary, messageId, decrypt) }
+                        catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { Log.w(TAG, "Could not post incoming message notification", e) }
+                    }
+                }
                 if (changed) refresh(frame.senderAccount)
                 return reply
             }
@@ -150,7 +161,7 @@ internal class DeviceChatTransportRuntime(
                             DeviceChatRepairStore.retainedBody(sql, peerAccount, logical, created, primary, decrypt, readMedia)
                         })
                         refresh(response.senderAccount)
-                    } else process(response, false)
+                    } else process(scope, response, false)
                 }
             }
         }

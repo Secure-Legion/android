@@ -1,21 +1,36 @@
 package com.securelegion
 
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.ParcelFileDescriptor
 import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.securelegion.crypto.LocalDeviceIdentity
 import com.securelegion.crypto.RustBridge
 import com.securelegion.database.DeviceChatDeliveryStore
+import com.securelegion.database.DeviceChatOutboundStore
 import com.securelegion.database.DeviceLegacyTextRelay
 import com.securelegion.database.DeviceRosterStore
 import com.securelegion.database.DeviceTransportSessionStore
 import com.securelegion.database.LinkedChatStore
 import com.securelegion.database.SecureLegionDatabase
+import com.securelegion.database.entities.Contact
+import com.securelegion.database.entities.Message
+import com.securelegion.services.DeviceChatTransportRuntime
+import com.securelegion.services.DirectMessageNotifications
+import com.securelegion.sync.DeviceChatPayloadStore
 import com.securelegion.sync.DeviceSyncMediaFiles
 import com.securelegion.sync.DeviceTransportFrame
 import java.nio.ByteBuffer
+import java.io.File
 import java.util.Base64
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -74,6 +89,207 @@ class DeviceChatDeliveryDeviceTest {
         assertTrue(frame.matchesReply(prekey))
         s.acceptPrekey(prekey, sender, now)
         return req.sessionId
+    }
+
+    @Test fun primaryReceivesOneSystemNotification() = checkIncomingNotification(primary = true)
+    @Test fun linkedReceivesOneSystemNotification() = checkIncomingNotification(primary = false)
+
+    @Test fun fourMiBGifSurvivesRestartExactRetryAndStorageAck(): Unit = runBlocking {
+        val image = sizedAnimatedGif(4_194_304)
+        val files = DeviceSyncMediaFiles(context, { it.copyOf() }, { it.copyOf() })
+        val paths = mutableListOf<String>()
+        val contact = Contact(displayName = "Image recipient", solanaAddress = "test_" + enc(b),
+            publicKeyBase64 = enc(b), x25519PublicKeyBase64 = enc(b), addedTimestamp = now, friendshipStatus = "CONFIRMED")
+        val contactId = database.contactDao().insertContact(contact)
+        try {
+            LocalDeviceIdentity.loadOrCreate(context).use { sender ->
+                LocalDeviceIdentity.createEphemeral().use { recipient ->
+                    register(sender, a)
+                    register(recipient, b)
+                    establish(sender, recipient)
+                    db.execSQL("INSERT INTO device_rosters (accountEd,epoch,issuedAtMs,primaryDeviceId,signedRoster,acceptedAtMs) VALUES (?,?,?,?,?,?)",
+                        arrayOf(enc(b), 1, now, recipient.deviceId, byteArrayOf(1), now))
+                    val outbound = DeviceChatOutboundStore(context, database, DeviceRosterStore(database), a, { it })
+                    val logical = files.queueOutgoing("IMAGE", image.copyOf()) { path ->
+                        paths.add(path)
+                        outbound.queueApplication(contact.copy(id = contactId), "", image, 2, null, false, mediaPath = path, nowMs = now)
+                    }
+                    SecureLegionDatabase.closeDatabase()
+                    val wire = checkNotNull(store().nextDataWire(a, sender, draftOnly = true))
+                    assertArrayEquals(wire, store().dueSends(sender).single().wire)
+                    store().recordSendAttempt(wire, now)
+                    assertTrue(store().dueSends(sender, now).isEmpty())
+                    SecureLegionDatabase.closeDatabase()
+                    val session = store()
+                    val retry = session.dueSends(sender, now + 180_000).single().wire
+                    assertArrayEquals(wire, retry)
+                    assertArrayEquals(wire, session.nextDataWire(a, sender))
+                    val linked = LinkedChatStore(database, DeviceRosterStore(database), { it }, files)
+                    linked.ensureSchema()
+                    db.execSQL("INSERT INTO linked_chat_contacts (account_ed,x25519,display_name,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?)",
+                        arrayOf(enc(a), a, "Sender", now, now))
+                    val inbox = DeviceChatPayloadStore({ it }, { type, id, data ->
+                        files.storeRaw(type, id, data).also { paths.add(it) }
+                    }, linked)
+                    val frame = DeviceTransportFrame.parse(retry)
+                    val ack = session.acceptData(frame, recipient, { tx, id, bytes -> inbox.apply(tx, a, id, bytes, now) }, now)
+                    val receipt = DeviceTransportFrame.parse(ack)
+                    assertTrue(frame.matchesReply(receipt))
+                    assertEquals(DeviceTransportFrame.Kind.DEVICE_STORAGE_ACK, receipt.kind)
+                    assertArrayEquals(ack, session.acceptData(frame, recipient, { _, _, _ -> error("Duplicate image inserted") }, now))
+                    db.query(SimpleSQLiteQuery("SELECT media_path FROM linked_chat_messages WHERE message_id=?", arrayOf(logical))).use {
+                        assertTrue(it.moveToFirst())
+                        assertArrayEquals(image, File(it.getString(0)).readBytes())
+                        assertFalse(it.moveToNext())
+                    }
+                    assertFalse(database.messageDao().getMessageByMessageId(logical)!!.messageDelivered)
+                    session.acceptAcknowledgment(receipt, sender, now)
+                    assertTrue(database.messageDao().getMessageByMessageId(logical)!!.messageDelivered)
+                    assertTrue(session.dueSends(sender, now + 180_000).isEmpty())
+                    android.util.Log.i("ChatMediaSizeTest", "4 MiB image delivered byte-for-byte after database reopen, retry and duplicate ACK")
+                }
+            }
+        } finally {
+            paths.forEach { File(it).delete() }
+            db.execSQL("DELETE FROM contacts WHERE id=?", arrayOf(contactId))
+            if (db.query("SELECT 1 FROM sqlite_master WHERE name='linked_chat_contacts'").use { it.moveToFirst() }) {
+                db.execSQL("DELETE FROM linked_chat_messages WHERE account_ed=?", arrayOf(enc(a)))
+                db.execSQL("DELETE FROM linked_chat_contacts WHERE account_ed=?", arrayOf(enc(a)))
+            }
+            for (owner in listOf(enc(a), enc(b))) {
+                for (table in listOf("device_chat_requests", "device_chat_responses", "device_chat_settled",
+                    "device_transport_sessions", "device_transport_jobs", "device_transport_receipts", "device_transport_epochs")) {
+                    db.execSQL("DELETE FROM $table WHERE account_ed=?", arrayOf(owner))
+                }
+                db.execSQL("DELETE FROM device_rosters WHERE accountEd=?", arrayOf(owner))
+                db.execSQL("DELETE FROM authorized_devices WHERE accountEd=?", arrayOf(owner))
+            }
+        }
+    }
+
+    @Test fun legacyFourMiBImageCiphertextSurvivesDatabaseReopen(): Unit = runBlocking {
+        val contactId = database.contactDao().insertContact(Contact(displayName = "Legacy image",
+            solanaAddress = "test_" + enc(a), publicKeyBase64 = enc(a), x25519PublicKeyBase64 = enc(a),
+            addedTimestamp = now, friendshipStatus = "CONFIRMED"))
+        try {
+            val image = sizedAnimatedGif(4_194_304)
+            val cipher = RustBridge.encryptMessageWithEvolution(String(byteArrayOf(2) + image, Charsets.ISO_8859_1), a, 0).ciphertext
+            val encoded = enc(cipher)
+            val message = Message(contactId = contactId, messageId = "legacy_" + enc(b), encryptedContent = "",
+                isSentByMe = true, timestamp = now, signatureBase64 = "", nonceBase64 = "", messageNonce = 1L,
+                messageType = "IMAGE", encryptedPayload = encoded, attachmentData = enc(image))
+            val id = database.messageDao().insertMessage(message)
+            SecureLegionDatabase.closeDatabase()
+            val dao = database.messageDao()
+            assertArrayEquals(cipher, Base64.getDecoder().decode(dao.getEncryptedPayload(id)))
+            assertArrayEquals(image, Base64.getDecoder().decode(dao.getAttachmentData(id)))
+            assertEquals(id, dao.getBlobLookupRows(contactId).single().id)
+        } finally { db.execSQL("DELETE FROM contacts WHERE id=?", arrayOf(contactId)) }
+    }
+
+    private fun checkIncomingNotification(primary: Boolean) = runBlocking {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        org.junit.Assume.assumeTrue("Requires notification permission on the test profile", manager.areNotificationsEnabled())
+        val testPrefs = "banner-test-" + enc(a).replace('/', '_')
+        val testContext = object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String, mode: Int) =
+                super.getSharedPreferences(if (name == "notifications_prefs") testPrefs else name, mode)
+        }
+        val roster = DeviceRosterStore(database)
+        val linked = if (primary) null else LinkedChatStore(database, roster, { it },
+            DeviceSyncMediaFiles(context, { it }, { it })).also { it.ensureSchema() }
+        val contact = if (primary) database.contactDao().insertContact(Contact(
+            displayName = "Banner fixture", solanaAddress = "test_" + enc(a),
+            publicKeyBase64 = enc(a), x25519PublicKeyBase64 = enc(a), addedTimestamp = now,
+            friendshipStatus = "CONFIRMED")) else null
+        if (!primary) db.execSQL("""INSERT INTO linked_chat_contacts
+            (account_ed,x25519,display_name,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?)""",
+            arrayOf(enc(a), a, "Banner fixture", now, now))
+        val postedIds = mutableListOf<String>()
+        try {
+            LocalDeviceIdentity.createEphemeral().use { sender ->
+                LocalDeviceIdentity.createEphemeral().use { phone ->
+                    register(sender, a)
+                    register(phone, b)
+                    establish(sender, phone)
+                    val transport = store()
+                    val runtime = DeviceChatTransportRuntime(testContext, database, roster, transport,
+                        DeviceChatPayloadStore({ it }, linked = linked), b, phone, primary, { it },
+                        { _, _ -> error("Unexpected media") }, { true })
+                    fun next(payload: ByteArray): Pair<String, DeviceTransportFrame> {
+                        val job = transport.queuePayload(a, b, phone.deviceId, payload, sender, now)
+                        val id = DeviceTransportFrame.logicalId(a, sender.deviceId, job)
+                        postedIds.add(id)
+                        return id to DeviceTransportFrame.parse(requireNotNull(transport.nextDataWire(a, sender, true)))
+                    }
+                    suspend fun receive(frame: DeviceTransportFrame): ByteArray = coroutineScope {
+                        requireNotNull(runtime.process(this, frame, true))
+                    }
+                    fun posted(id: String) = manager.activeNotifications.firstOrNull { it.tag == id }
+                    suspend fun waitFor(id: String, present: Boolean) = withTimeout(5_000) {
+                        while ((posted(id) != null) != present) delay(40)
+                    }
+                    val (id, frame) = next(body)
+                    val ack = receive(frame)
+                    transport.acceptAcknowledgment(DeviceTransportFrame.parse(ack), sender)
+                    waitFor(id, true)
+                    val notice = requireNotNull(posted(id)).notification
+                    assertEquals(DirectMessageNotifications.CHANNEL_ID, notice.channelId)
+                    assertEquals(NotificationManager.IMPORTANCE_HIGH, manager.getNotificationChannel(notice.channelId).importance)
+                    assertEquals("Banner fixture", notice.extras.getCharSequence(Notification.EXTRA_TITLE))
+                    assertEquals("New message", notice.extras.getCharSequence(Notification.EXTRA_TEXT))
+                    if (InstrumentationRegistry.getArguments().getString("verifySystemBanner") == "yes") {
+                        // SystemUI records the exact notification key when it displays the banner.
+                        val ui = InstrumentationRegistry.getInstrumentation().uiAutomation
+                        val key = requireNotNull(posted(id)).key
+                        withTimeout(8_000) {
+                            while (true) {
+                                val events = ui.executeShellCommand("logcat -b events -d -s sysui_heads_up_status:I")
+                                val shown = ParcelFileDescriptor.AutoCloseInputStream(events).bufferedReader().useLines { lines ->
+                                    lines.any { it.contains("[$key,1]") }
+                                }
+                                if (shown) break
+                                delay(100)
+                            }
+                        }
+                    }
+                    manager.cancel(id, requireNotNull(posted(id)).id)
+                    waitFor(id, false)
+                    assertArrayEquals(ack, receive(frame))
+                    val edit = JSONObject().put("target_message_id", id).put("new_text", "edited").toString().toByteArray()
+                    val controlBody = ByteBuffer.allocate(14 + edit.size)
+                        .put(1.toByte()).putLong(now).putInt(0).put(0x12.toByte()).put(edit).array()
+                    val (editId, editFrame) = next(controlBody)
+                    transport.acceptAcknowledgment(DeviceTransportFrame.parse(receive(editFrame)), sender)
+                    val prefs = testContext.getSharedPreferences("notifications_prefs", Context.MODE_PRIVATE)
+                    prefs.edit().putBoolean("message_content_enabled", true).commit()
+                    val (previewId, previewFrame) = next(body)
+                    transport.acceptAcknowledgment(DeviceTransportFrame.parse(receive(previewFrame)), sender)
+                    waitFor(previewId, true)
+                    assertEquals("hello", posted(previewId)?.notification?.extras?.getCharSequence(Notification.EXTRA_TEXT))
+                    prefs.edit().putBoolean("notifications_enabled", false).commit()
+                    val (silentId, silentFrame) = next(body)
+                    transport.acceptAcknowledgment(DeviceTransportFrame.parse(receive(silentFrame)), sender)
+                    assertNull(posted(id))
+                    assertNull(posted(editId))
+                    assertNull(posted(silentId))
+                }
+            }
+        } finally {
+            for (id in postedIds) manager.cancel(id, 1)
+            context.deleteSharedPreferences(testPrefs)
+            if (contact != null) db.execSQL("DELETE FROM contacts WHERE id=?", arrayOf(contact))
+            if (!primary) {
+                db.execSQL("DELETE FROM linked_chat_messages WHERE account_ed=?", arrayOf(enc(a)))
+                db.execSQL("DELETE FROM linked_chat_contacts WHERE account_ed=?", arrayOf(enc(a)))
+            }
+            for (owner in listOf(enc(a), enc(b))) {
+                for (table in listOf("device_chat_requests", "device_chat_responses", "device_chat_settled",
+                    "device_transport_sessions", "device_transport_jobs", "device_transport_receipts", "device_transport_epochs"))
+                    db.execSQL("DELETE FROM $table WHERE account_ed=?", arrayOf(owner))
+                db.execSQL("DELETE FROM authorized_devices WHERE accountEd=?", arrayOf(owner))
+            }
+        }
     }
 
     @Test

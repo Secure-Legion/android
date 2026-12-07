@@ -33,6 +33,7 @@ import com.securelegion.services.LinkedDeviceService
 import com.securelegion.sync.DeviceSyncMediaFiles
 import com.securelegion.sync.NearbyHistoryServer
 import com.securelegion.utils.BrandedQrGenerator
+import com.securelegion.utils.ChatPhoto
 import com.securelegion.utils.SessionManager
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
@@ -41,11 +42,16 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
-import java.util.UUID
 import java.io.File
 
 /** Seedless linked-device chat entry point. All sends use recipient device sessions. */
 class LinkedMessengerActivity : AppCompatActivity() {
+    companion object {
+        const val EXTRA_ACCOUNT = "LINKED_CHAT_ACCOUNT"
+        @Volatile var visibleAccount: String? = null
+            private set
+    }
+
     @Volatile private var historyServer: NearbyHistoryServer? = null
     private var historyDialog: AlertDialog? = null
     private lateinit var heading: TextView
@@ -56,9 +62,22 @@ class LinkedMessengerActivity : AppCompatActivity() {
     private lateinit var image: Button
     private lateinit var voice: Button
     private var selectedId: String? = null
+    private var photoRecipient: String? = null
     private var lastRender = ""
+    private val imagePreview = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val recipient = photoRecipient
+        photoRecipient = null
+        if (result.resultCode == RESULT_OK) {
+            ImagePreviewActivity.resultFile(this, result.data)?.let { file ->
+                if (recipient == null) file.delete()
+                else sendMedia(Uri.fromFile(file), "IMAGE", recipient, file)
+            }
+        }
+    }
     private val imagePicker = registerForActivityResult(ActivityResultContracts.GetContent()) {
-        uri -> if (uri != null) sendMedia(uri, "IMAGE")
+        uri -> if (uri != null && photoRecipient != null) {
+            imagePreview.launch(ImagePreviewActivity.createIntent(this, uri))
+        } else photoRecipient = null
     }
     private val voicePicker = registerForActivityResult(ActivityResultContracts.GetContent()) {
         uri -> if (uri != null) sendMedia(uri, "VOICE")
@@ -66,6 +85,7 @@ class LinkedMessengerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        photoRecipient = savedInstanceState?.getString("photoRecipient")
         if (KeyManager.getInstance(this).isInitialized() ||
             LinkedProfileCredentialStore(this).activeProfile() == null) {
             startActivity(Intent(this, SplashActivity::class.java))
@@ -80,38 +100,45 @@ class LinkedMessengerActivity : AppCompatActivity() {
         else startService(service)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20, 30, 20, 20)
+            val padding = resources.getDimensionPixelSize(R.dimen.linked_chat_padding)
+            setPadding(padding, padding, padding, padding)
             setBackgroundColor(Color.rgb(18, 20, 24))
         }
+        val scroll = ScrollView(this)
+        val conversation = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(conversation)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         heading = TextView(this).apply {
             text = "Linked messages"
             textSize = 23f
             setTextColor(Color.WHITE)
         }
-        root.addView(heading)
+        conversation.addView(heading)
         status = TextView(this).apply {
             text = "Connecting device sync…"
             textSize = 14f
             setTextColor(Color.LTGRAY)
         }
-        root.addView(status)
-        root.addView(Button(this).apply {
+        conversation.addView(status)
+        conversation.addView(Button(this).apply {
             text = "Receive history over Wi-Fi"
             setOnClickListener { chooseHistorySource() }
         })
-        val scroll = ScrollView(this)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(list)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        conversation.addView(list)
         val compose = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         input = EditText(this).apply {
+            id = R.id.messageInput
+            isSaveEnabled = false
             hint = "Message"
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
             maxLines = 4
         }
         compose.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
         send = Button(this).apply {
+            id = R.id.sendButton
             text = "Send"
             isEnabled = false
             setOnClickListener { sendText() }
@@ -122,7 +149,10 @@ class LinkedMessengerActivity : AppCompatActivity() {
         image = Button(this).apply {
             text = "Image"
             isEnabled = false
-            setOnClickListener { imagePicker.launch("image/*") }
+            setOnClickListener {
+                photoRecipient = selectedId
+                if (photoRecipient != null) imagePicker.launch("image/*")
+            }
         }
         voice = Button(this).apply {
             text = "Voice file"
@@ -133,6 +163,8 @@ class LinkedMessengerActivity : AppCompatActivity() {
         attachments.addView(voice, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(attachments)
         setContentView(root)
+        selectedId = intent.getStringExtra(EXTRA_ACCOUNT)
+        if (intent.getBooleanExtra("FOCUS_INPUT", false)) input.requestFocus()
         lifecycleScope.launch {
             while (isActive) {
                 val snapshot = withContext(Dispatchers.IO) {
@@ -211,12 +243,12 @@ class LinkedMessengerActivity : AppCompatActivity() {
         if (selected == null) {
             for (contact in snapshot.contacts) list.addView(Button(this).apply {
                 text = contact.name
-                setOnClickListener { selectedId = contact.id; lastRender = "" }
+                setOnClickListener { selectChat(contact.id) }
             })
         } else {
             list.addView(Button(this).apply {
                 text = "‹ All contacts"
-                setOnClickListener { selectedId = null; lastRender = "" }
+                setOnClickListener { selectChat(null) }
             })
             for (message in snapshot.messages) {
                 val view = if (message.mediaPath == null) TextView(this) else Button(this)
@@ -265,15 +297,20 @@ class LinkedMessengerActivity : AppCompatActivity() {
         }
     }
 
-    private fun sendMedia(uri: Uri, type: String) {
-        val contactId = selectedId ?: return
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("photoRecipient", photoRecipient)
+    }
+
+    private fun sendMedia(uri: Uri, type: String, recipient: String? = selectedId, editedPhoto: File? = null) {
+        val contactId = recipient ?: return
         send.isEnabled = false
         image.isEnabled = false
         voice.isEnabled = false
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching {
-                val maximum = if (type == "IMAGE") 4 * 1024 * 1024 else 5 * 1024 * 1024
-                val raw = readBounded(uri, maximum)
+                val maximum = if (type == "IMAGE") ChatPhoto.MAX_BYTES else 5 * 1024 * 1024
+                val raw = try { readBounded(uri, maximum) } finally { editedPhoto?.delete() }
                 try {
                     val duration = if (type == "VOICE") {
                         MediaMetadataRetriever().use { retriever ->
@@ -307,14 +344,13 @@ class LinkedMessengerActivity : AppCompatActivity() {
                             raw.copyInto(it, 4)
                         } else raw.copyOf()
                         try {
-                            val path = files.storeRaw(type, UUID.randomUUID().toString(),
-                                raw.copyOf())
-                            DeviceChatOutboundStore(this@LinkedMessengerActivity,
-                                database, roster, profile.accountEd, crypto::encryptText)
-                                .queueLinkedApplication(Base64.decode(contactId,
-                                    Base64.NO_WRAP), "", body,
-                                    if (type == "IMAGE") 0x02 else 0x01,
-                                    mediaPath = path, voiceDuration = duration)
+                            files.queueOutgoing(type, raw.copyOf()) { path ->
+                                DeviceChatOutboundStore(this@LinkedMessengerActivity,
+                                    database, roster, profile.accountEd, crypto::encryptText)
+                                    .queueLinkedApplication(Base64.decode(contactId, Base64.NO_WRAP),
+                                        "", body, if (type == "IMAGE") 0x02 else 0x01,
+                                        mediaPath = path, voiceDuration = duration)
+                            }
                         } finally { body.fill(0) }
                     }
                 } finally { raw.fill(0) }
@@ -487,6 +523,28 @@ class LinkedMessengerActivity : AppCompatActivity() {
                 onSuccess = { "Imported ${it.imported} updates; ${it.deferred} deferred" },
                 onFailure = { it.message ?: "History transfer stopped" })
         }
+    }
+
+    private fun selectChat(account: String?) {
+        selectedId = account
+        visibleAccount = account
+        lastRender = ""
+        if (account != null) {
+            val manager = getSystemService(android.app.NotificationManager::class.java)
+            for (posted in manager.activeNotifications) {
+                if (posted.notification.group == "MESSAGES_linked_$account") manager.cancel(posted.tag, posted.id)
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        selectChat(selectedId)
+    }
+
+    override fun onPause() {
+        visibleAccount = null
+        super.onPause()
     }
 
     override fun onStop() {

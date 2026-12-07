@@ -8,9 +8,6 @@ import android.os.Bundle
 import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import com.securelegion.utils.ThemedToast
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -33,7 +30,7 @@ class TransactionDetailActivity : AppCompatActivity() {
 
         setupTransactionDetails(signature, type, amount, timestamp, status, otherPartyAddress, token)
         setupClickListeners(signature, otherPartyAddress)
-        setupBottomNav()
+        BottomNavigationHelper.setupBottomNavigation(this)
     }
 
     private fun setupTransactionDetails(
@@ -135,15 +132,4 @@ class TransactionDetailActivity : AppCompatActivity() {
         ThemedToast.show(this, "$label copied to clipboard")
     }
 
-    private fun setupBottomNav() {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        val bottomNav = findViewById<View>(R.id.bottomNav)
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { _, windowInsets ->
-            val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            bottomNav.setPadding(bottomNav.paddingLeft, bottomNav.paddingTop, bottomNav.paddingRight, insets.bottom)
-            windowInsets
-        }
-
-        BottomNavigationHelper.setupBottomNavigation(this)
-    }
 }

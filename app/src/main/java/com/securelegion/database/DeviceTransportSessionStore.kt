@@ -19,6 +19,7 @@ internal class DeviceTransportSessionStore(
         const val RECEIVE_WINDOW = 16L
         const val SKIPPED_RETENTION = 64L
         const val MAX_RECEIPTS = 100_000L
+        const val READ_CHUNK_BYTES = 256 * 1024
     }
     data class Request(val sessionId: ByteArray, val wire: ByteArray)
 
@@ -234,8 +235,8 @@ internal class DeviceTransportSessionStore(
         db.beginTransaction()
         try {
             val pending = db.query(SimpleSQLiteQuery(
-                "SELECT j.account_ed,j.peer_device_id,j.job_id,j.session_id,j.plaintext," +
-                    "j.wire,s.counter,s.chain_key,s.initial_cipher,s.prekey_wire " +
+                "SELECT j.account_ed,j.peer_device_id,j.job_id,j.session_id,j.rowid," +
+                    "j.wire IS NOT NULL,s.counter,s.chain_key,s.initial_cipher,s.prekey_wire " +
                     "FROM device_transport_jobs j JOIN device_transport_sessions s ON " +
                     "s.account_ed=j.account_ed AND s.peer_device_id=j.peer_device_id AND " +
                     "s.local_device_id=j.local_device_id AND s.session_id=j.session_id " +
@@ -250,8 +251,7 @@ internal class DeviceTransportSessionStore(
                 arrayOf(identity.deviceId, if (draftOnly) 1 else 0, RECEIVE_WINDOW, RECEIVE_WINDOW)
             )).use { c ->
                 if (!c.moveToFirst()) null else DataDraft(c.getString(0), c.getString(1),
-                    c.getBlob(2), c.getBlob(3), if (c.isNull(4)) null else c.getBlob(4),
-                    if (c.isNull(5)) null else c.getBlob(5), c.getLong(6),
+                    c.getBlob(2), c.getBlob(3), c.getLong(4), c.getInt(5) != 0, c.getLong(6),
                     if (c.isNull(7)) null else c.getBlob(7),
                     if (c.isNull(8)) null else c.getBlob(8), c.getBlob(9))
             } ?: return null
@@ -259,15 +259,18 @@ internal class DeviceTransportSessionStore(
             require(DeviceTransportFrame.parse(pending.prekey).recipientAccount
                 .contentEquals(localAccount)) { "Account does not own transport session" }
             authorize(localAccount, identity.deviceId, recipient, pending.peer, System.currentTimeMillis())
-            if (pending.wire != null) {
-                db.setTransactionSuccessful()
-                return pending.wire
+            val bytes = checkNotNull(readJobBytes(db, pending.rowId, pending.job, pending.hasWire)) {
+                "Missing transport payload"
             }
-            val plain = pending.plaintext ?: throw IllegalStateException("Missing transport draft")
+            if (pending.hasWire) {
+                db.setTransactionSuccessful()
+                return bytes
+            }
             val chain = pending.chain ?: throw IllegalStateException("Missing send chain")
             require(pending.counter in 0 until DeviceTransportFrame.MAX_COUNTER)
-            val encrypted = RustBridge.encryptMessageWithEvolution(
-                String(plain, Charsets.ISO_8859_1), chain, pending.counter)
+            val encrypted = try {
+                RustBridge.encryptMessageWithEvolution(String(bytes, Charsets.ISO_8859_1), chain, pending.counter)
+            } finally { bytes.fill(0) }
             try {
                 val payload = byteArrayOf(if (pending.initial == null) 0 else 1) +
                     (pending.initial ?: ByteArray(0)) + encrypted.ciphertext
@@ -320,7 +323,7 @@ internal class DeviceTransportSessionStore(
         } }
         if (requests.size >= limit) return requests
         val jobs = db.query(SimpleSQLiteQuery(
-            "SELECT j.account_ed,j.peer_device_id,a.syncOnion,j.wire " +
+            "SELECT j.account_ed,j.peer_device_id,a.syncOnion,j.rowid,j.job_id " +
                 "FROM device_transport_jobs j JOIN authorized_devices a " +
                 "ON a.accountEd=j.account_ed AND a.deviceId=j.peer_device_id " +
                 "WHERE j.local_device_id=? AND j.wire IS NOT NULL " +
@@ -333,11 +336,36 @@ internal class DeviceTransportSessionStore(
         )).use { c -> buildList {
             while (c.moveToNext()) {
                 val account = Base64.getDecoder().decode(c.getString(0))
-                if (roster.isAuthorized(account, c.getString(1), 0x01, nowMs))
-                    add(PendingSend(c.getString(1), c.getString(2), c.getBlob(3)))
+                if (roster.isAuthorized(account, c.getString(1), 0x01, nowMs)) {
+                    val wire = readJobBytes(db, c.getLong(3), c.getBlob(4), isWire = true) ?: continue
+                    add(PendingSend(c.getString(1), c.getString(2), wire))
+                }
             }
         } }
         return requests + jobs
+    }
+
+    // Each selected row fits a CursorWindow. A single SQL statement reads one consistent
+    // snapshot, including when an ACK deletes this job while due sends are being listed.
+    private fun readJobBytes(db: SupportSQLiteDatabase, rowId: Long, jobId: ByteArray, isWire: Boolean): ByteArray? {
+        val column = if (isWire) "wire" else "plaintext"
+        val query = SimpleSQLiteQuery("""
+            WITH RECURSIVE parts(pos, size) AS (
+                SELECT 0, length($column) FROM device_transport_jobs
+                WHERE rowid=? AND job_id=? AND $column IS NOT NULL
+                UNION ALL SELECT pos+$READ_CHUNK_BYTES, size FROM parts WHERE pos+$READ_CHUNK_BYTES<size
+            )
+            SELECT pos, size, substr(j.$column, pos+1, $READ_CHUNK_BYTES)
+            FROM parts JOIN device_transport_jobs j ON j.rowid=?
+        """, arrayOf(rowId, jobId, rowId))
+        return db.query(query).use { c ->
+            if (!c.moveToFirst()) return@use null
+            val size = c.getInt(1)
+            if (size <= READ_CHUNK_BYTES) return@use c.getBlob(2)
+            val bytes = ByteArray(size)
+            do { c.getBlob(2).copyInto(bytes, c.getInt(0)) } while (c.moveToNext())
+            bytes
+        }
     }
 
     fun recordSendAttempt(wire: ByteArray, nowMs: Long = System.currentTimeMillis()) {
@@ -576,11 +604,14 @@ internal class DeviceTransportSessionStore(
         db.beginTransaction()
         try {
             authorize(frame.recipientAccount, identity.deviceId, frame.senderAccount, frame.senderDeviceId, now)
-            val old = db.query(SimpleSQLiteQuery("""SELECT wire,logical_id,created_at_ms FROM device_transport_jobs
+            val old = db.query(SimpleSQLiteQuery("""SELECT rowid,logical_id,created_at_ms FROM device_transport_jobs
                 WHERE account_ed=? AND peer_device_id=? AND local_device_id=? AND job_id=?
                 AND session_id=? AND counter=? AND wire_hash=?""", arrayOf(*key, frame.jobId,
-                frame.sessionId, frame.counter, frame.payload))).use { if (it.moveToFirst())
-                Triple(DeviceTransportFrame.parse(it.getBlob(0)), it.getString(1), it.getLong(2)) else null } ?: return
+                frame.sessionId, frame.counter, frame.payload))).use { c ->
+                if (!c.moveToFirst()) return@use null
+                val wire = readJobBytes(db, c.getLong(0), frame.jobId, isWire = true) ?: return@use null
+                Triple(DeviceTransportFrame.parse(wire), c.getString(1), c.getLong(2))
+            } ?: return
             require(old.first.matchesReply(frame) && old.first.payload[0] == 0.toByte())
             val covered = roster.isAuthorized(frame.senderAccount, frame.senderDeviceId, 3, now) &&
                 db.query(SimpleSQLiteQuery("""SELECT 1 FROM device_chat_settled WHERE account_ed=?
@@ -749,7 +780,7 @@ internal class DeviceTransportSessionStore(
     }
 
     private data class DataDraft(val account: String, val peer: String, val job: ByteArray,
-        val session: ByteArray, val plaintext: ByteArray?, val wire: ByteArray?,
+        val session: ByteArray, val rowId: Long, val hasWire: Boolean,
         val counter: Long, val chain: ByteArray?, val initial: ByteArray?,
         val prekey: ByteArray)
     private data class ReceiveSession(val state: String, val counter: Long,

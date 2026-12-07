@@ -174,7 +174,8 @@ internal class LinkedChatStore(
         return true
     }
 
-    fun applyDirect(db: SupportSQLiteDatabase, senderAccount: ByteArray,
+    /** Returns true when this transaction inserts a new incoming chat row. */
+    fun insertDirect(db: SupportSQLiteDatabase, senderAccount: ByteArray,
                     logicalId: String, text: String, type: String,
                     timestampMs: Long, mediaPath: String? = null,
                     duration: Int? = null, replyTo: String? = null,
@@ -207,7 +208,7 @@ internal class LinkedChatStore(
             "(topic,object_id,kind,changed_at_ms) " +
             "VALUES ('messages',?,'body',?)",
             arrayOf(logicalId, System.currentTimeMillis()))
-        return false
+        return true
     }
 
     fun applyReceipt(db: SupportSQLiteDatabase,

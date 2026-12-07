@@ -33,9 +33,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.colorResource
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.ComposeView
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowCompat
 import com.securelegion.crypto.KeyManager
 import com.securelegion.database.SecureLegionDatabase
 import com.securelegion.database.entities.Wallet
@@ -54,7 +51,7 @@ import androidx.lifecycle.lifecycleScope
 import org.web3j.crypto.MnemonicUtils
 import java.security.SecureRandom
 
-class CreateAccountActivity : AppCompatActivity() {
+class CreateAccountActivity : AppCompatActivity(), KeyboardVisibilityListener {
 
     private lateinit var usernameInput: EditText
     private lateinit var passwordInput: EditText
@@ -84,14 +81,7 @@ class CreateAccountActivity : AppCompatActivity() {
             WindowManager.LayoutParams.FLAG_SECURE
         )
 
-        // Make status bar transparent with light icons (matches dark theme)
-        @Suppress("DEPRECATION") // edge-to-edge refactor pending
-        run { window.statusBarColor = android.graphics.Color.BLACK }
-
         setContentView(R.layout.activity_create_account)
-
-        // Enable edge-to-edge display
-        WindowCompat.setDecorFitsSystemWindows(window, false)
 
         isRestore = intent.getBooleanExtra("is_restore", false)
         if (isRestore) {
@@ -101,33 +91,10 @@ class CreateAccountActivity : AppCompatActivity() {
         initializeViews()
         setupClickListeners()
 
-        // Handle window insets for proper keyboard behavior
-        val scrollView = findViewById<View>(R.id.scrollView)
-        val alreadyHaveAccountText = findViewById<View>(R.id.alreadyHaveAccountText)
+    }
 
-        ViewCompat.setOnApplyWindowInsetsListener(scrollView) { view, windowInsets ->
-            val systemInsets = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                WindowInsetsCompat.Type.displayCutout()
-            )
-
-            // Get IME (keyboard) insets
-            val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
-            val imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
-
-            // Apply top inset to ScrollView
-            view.setPadding(
-                0,
-                systemInsets.top,
-                0,
-                if (imeVisible) imeInsets.bottom else 0
-            )
-
-            // Hide "already have account" text when keyboard is visible
-            alreadyHaveAccountText.visibility = if (imeVisible) View.GONE else View.VISIBLE
-
-            windowInsets
-        }
+    override fun onKeyboardVisibilityChanged(visible: Boolean) {
+        findViewById<View>(R.id.alreadyHaveAccountText).visibility = if (visible) View.GONE else View.VISIBLE
     }
 
     private fun initializeViews() {

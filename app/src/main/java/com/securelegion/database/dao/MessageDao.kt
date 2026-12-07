@@ -22,8 +22,8 @@ data class MessageDeleteInfo(
 )
 
 data class MessageBlobLookup(
+    @ColumnInfo(name = "id") val id: Long,
     @ColumnInfo(name = "messageId") val messageId: String,
-    @ColumnInfo(name = "encryptedPayload") val encryptedPayload: String?
 )
 
 /**
@@ -43,6 +43,7 @@ data class MessageBlobLookup(
 interface MessageDao {
 
     companion object {
+        const val TEXT_CHUNK_CHARS = 256 * 1024
         /**
          * Explicit column list for CursorWindow-safe queries.
          *
@@ -616,25 +617,34 @@ interface MessageDao {
     @Query("SELECT COUNT(*) FROM messages WHERE contactId = :contactId AND messageType NOT IN ('PROFILE_UPDATE', 'REACTION', 'EDIT')")
     suspend fun getMessageCountForContact(contactId: Long): Int
 
-    /**
-     * On-demand loader for attachmentData (single row, single column).
-     * Used when the CASE-limited bulk query excluded the value (>100KB).
-     * For image messages with multi-MB base64 blobs.
-     */
-    @Query("SELECT attachmentData FROM messages WHERE id = :messageId LIMIT 1")
-    suspend fun getAttachmentData(messageId: Long): String?
+    @Query("""SELECT substr(CASE WHEN :attachment THEN attachmentData ELSE encryptedPayload END,
+        :start, $TEXT_CHUNK_CHARS) FROM messages WHERE id = :messageId""")
+    suspend fun getStoredTextChunk(messageId: Long, attachment: Boolean, start: Int): String?
 
-    /**
-     * On-demand loader for encryptedPayload (single row, single column).
-     * Used by retry path since bulk queries always exclude encryptedPayload.
-     */
-    @Query("SELECT encryptedPayload FROM messages WHERE id = :messageId LIMIT 1")
-    suspend fun getEncryptedPayload(messageId: Long): String?
+    // A retry must see the exact persisted ciphertext even after restarting the app.
+    @Transaction
+    suspend fun readStoredText(messageId: Long, attachment: Boolean): String? {
+        val first = getStoredTextChunk(messageId, attachment, 1) ?: return null
+        if (first.length < TEXT_CHUNK_CHARS) return first
+        return buildString {
+            append(first)
+            var start = 1
+            do {
+                start += TEXT_CHUNK_CHARS
+                val part = checkNotNull(getStoredTextChunk(messageId, attachment, start))
+                append(part)
+            } while (part.length >= TEXT_CHUNK_CHARS)
+        }
+    }
+
+    suspend fun getAttachmentData(messageId: Long): String? = readStoredText(messageId, true)
+
+    suspend fun getEncryptedPayload(messageId: Long): String? = readStoredText(messageId, false)
 
     /**
      * Minimal projection for resolving blob_* transport IDs back to local messageId.
      */
-    @Query("SELECT messageId, encryptedPayload FROM messages WHERE contactId = :contactId AND encryptedPayload IS NOT NULL")
+    @Query("SELECT id, messageId FROM messages WHERE contactId = :contactId AND encryptedPayload IS NOT NULL")
     suspend fun getBlobLookupRows(contactId: Long): List<MessageBlobLookup>
 
 }

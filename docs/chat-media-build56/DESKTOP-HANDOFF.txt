@@ -1,0 +1,47 @@
+Secure desktop handoff for chat photos and GIFs
+24 November 2026
+
+Android build 56 and iOS build 61 use a 4,194,304-byte limit for the encoded
+image body. A user can select a larger image and send a smaller copy. Desktop
+build 45 currently rejects a larger file in the picker, before preview.
+
+Where to change desktop
+
+The reference is Secure-Legion/Desktop at commit
+03a918c1bb50ee1b9931c93d820cc5f903679f6f.
+
+1. In lib/screens/chat_detail_screen.dart and lib/screens/messages_split_view.dart,
+   _choosePhoto handles both Photo and GIF. It calls picked.length() and returns
+   immediately over maxImageBytes. Route a valid selection into preview and
+   prepare the outgoing copy on confirmation. Use the same preparation for
+   pasted images. Cancel should discard the draft and leave the chat untouched.
+2. Check lib/widgets/photo_draft_dialog.dart and its inspectPhotoDraft helper.
+   Let preview inspect a large source with bounded memory. Decode and resize
+   outside the UI isolate. Keep format, dimension and decoded-pixel checks.
+   For an animation that needs scaling, process frames within a bounded working
+   set. This also matters for animated files that are small on disk.
+3. For an unedited GIF that fits, use the original bytes, including at exactly
+   4,194,304 bytes. For larger GIFs, aim at 3,900,000 bytes or less. Reduce
+   dimensions progressively, retain all frames when feasible, preserve
+   transparency, total playback time and the source loop count. If frame
+   thinning is needed, add skipped time to the retained frames.
+4. For still photos, apply orientation, fit within 1920 by 1080, and encode
+   as JPEG starting at quality 85. Lower quality and dimensions as needed.
+   Keep the source file intact. Keep MessageMediaService.validateImage on the
+   prepared body and on receipt. Existing image type 0x02 and ACKs apply.
+5. On Send, persist one message and queue that prepared body. A retry must use
+   the same message ID and the exact previously sealed bytes. Mark delivered
+   when the recipient's authenticated storage acknowledgment is accepted.
+
+Acceptance on desktop
+
+Use the media in fixtures/ from this handoff archive, in both desktop layouts.
+Select at-limit.gif and compare the received body hash to SHA256SUMS.txt.
+Select one-byte-over.gif, busy.gif and camera.jpg. Each should open in preview
+and produce one sendable message after confirmation. Verify GIF playback, try
+a photo edit, and cancel a second draft. Interrupt one send after queueing,
+restart, reconnect and confirm one recipient message and a delivered receipt.
+Repeat the at-limit send in both directions with Android 56 and iOS.
+
+Source for the picker
+https://github.com/Secure-Legion/Desktop/blob/03a918c1bb50ee1b9931c93d820cc5f903679f6f/lib/screens/chat_detail_screen.dart#L258

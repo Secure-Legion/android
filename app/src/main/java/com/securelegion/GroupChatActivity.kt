@@ -35,14 +35,11 @@ import com.securelegion.utils.GlassBottomSheetDialog
 import com.securelegion.utils.applySlideInTransition
 import com.securelegion.utils.GlassDialog
 import com.securelegion.utils.ThemedToast
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class GroupChatActivity : BaseActivity() {
+class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
 
     companion object {
         private const val TAG = "GroupChat"
@@ -103,16 +100,13 @@ class GroupChatActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_group_chat)
 
-        // Enable edge-to-edge display (matches ChatActivity)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-
         groupId = intent.getStringExtra(EXTRA_GROUP_ID)
         groupName = intent.getStringExtra(EXTRA_GROUP_NAME) ?: "Group"
 
         initializeViews()
         setupClickListeners()
         setupRecyclerView()
-        setupWindowInsets()
+        setupMessageListPadding()
         loadMessages()
     }
 
@@ -291,79 +285,30 @@ class GroupChatActivity : BaseActivity() {
         }
     }
 
-    private fun setupWindowInsets() {
-        val rootView = findViewById<View>(android.R.id.content)
-        val topBar = findViewById<View>(R.id.topBar)
+    private fun setupMessageListPadding() {
         val messageInputContainer = findViewById<View>(R.id.messageInputContainer)
-        var wasImeVisible = false
-        val topBarBasePaddingLeft = topBar.paddingLeft
-        val topBarBasePaddingTop = topBar.paddingTop
-        val topBarBasePaddingRight = topBar.paddingRight
-        val topBarBasePaddingBottom = topBar.paddingBottom
-
-        var currentBottomInset = 0
-
         fun updateRecyclerPadding() {
-            val inputContentHeight = messageInputContainer.height - messageInputContainer.paddingBottom
+            val inputContentHeight = messageInputContainer.height
             val bottomMargin = (28 * resources.displayMetrics.density).toInt()
             messagesRecyclerView.setPadding(
                 messagesRecyclerView.paddingLeft,
                 messagesRecyclerView.paddingTop,
                 messagesRecyclerView.paddingRight,
-                currentBottomInset + inputContentHeight + bottomMargin
+                inputContentHeight + bottomMargin
             )
         }
 
         messageInputContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             updateRecyclerPadding()
         }
+    }
 
-        ViewCompat.setOnApplyWindowInsetsListener(rootView) { _, windowInsets ->
-            val systemInsets = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                WindowInsetsCompat.Type.displayCutout()
-            )
-
-            val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
-            val imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
-
-            // Apply top inset to header
-            topBar.setPadding(
-                topBarBasePaddingLeft + systemInsets.left,
-                topBarBasePaddingTop + systemInsets.top,
-                topBarBasePaddingRight + systemInsets.right,
-                topBarBasePaddingBottom
-            )
-
-            // Apply bottom inset to message input container
-            // Use IME inset when keyboard is visible, system nav bar inset otherwise
-            currentBottomInset = if (imeVisible) {
-                imeInsets.bottom
-            } else {
-                systemInsets.bottom
+    override fun onKeyboardVisibilityChanged(visible: Boolean) {
+        if (visible && ::messageAdapter.isInitialized) {
+            messagesRecyclerView.post {
+                val count = messageAdapter.itemCount
+                if (count > 0) messagesRecyclerView.smoothScrollToPosition(count - 1)
             }
-
-            messageInputContainer.setPadding(
-                messageInputContainer.paddingLeft,
-                messageInputContainer.paddingTop,
-                messageInputContainer.paddingRight,
-                currentBottomInset
-            )
-
-            updateRecyclerPadding()
-
-            // Scroll to bottom when keyboard appears
-            if (imeVisible && !wasImeVisible) {
-                messagesRecyclerView.post {
-                    val count = messageAdapter.itemCount
-                    if (count > 0) {
-                        messagesRecyclerView.smoothScrollToPosition(count - 1)
-                    }
-                }
-            }
-            wasImeVisible = imeVisible
-
-            windowInsets
         }
     }
 

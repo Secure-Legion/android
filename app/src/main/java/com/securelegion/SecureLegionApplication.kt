@@ -120,12 +120,17 @@ class SecureLegionApplication : Application() {
         // Track current foreground activity
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
-                activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 activity.window.setFlags(
                     android.view.WindowManager.LayoutParams.FLAG_SECURE,
                     android.view.WindowManager.LayoutParams.FLAG_SECURE
                 )
             }
+            override fun onActivityPostCreated(activity: Activity, savedInstanceState: Bundle?) {
+                if (activity is androidx.appcompat.app.AppCompatActivity) {
+                    activity.window.applyContentInsets(activity as? KeyboardVisibilityListener)
+                }
+            }
+
             override fun onActivityStarted(activity: Activity) {}
 
             override fun onActivityResumed(activity: Activity) {
@@ -171,6 +176,7 @@ class SecureLegionApplication : Application() {
             }
 
             notificationManager.createNotificationChannel(callsChannel)
+            com.securelegion.services.DirectMessageNotifications.createChannel(notificationManager)
             Log.d(TAG, "Notification channels created")
         }
     }

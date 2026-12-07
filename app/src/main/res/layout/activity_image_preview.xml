@@ -102,6 +102,7 @@
 
             <FrameLayout
                 android:id="@+id/btnDraw"
+                android:contentDescription="@string/photo_draw"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:layout_marginEnd="12dp"
@@ -119,6 +120,7 @@
 
             <FrameLayout
                 android:id="@+id/btnCrop"
+                android:contentDescription="@string/photo_crop"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:layout_marginEnd="12dp"
@@ -136,6 +138,7 @@
 
             <FrameLayout
                 android:id="@+id/btnText"
+                android:contentDescription="@string/photo_add_text"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:background="@drawable/bg_tool_button"
@@ -155,20 +158,15 @@
                 android:layout_height="0dp"
                 android:layout_weight="1" />
 
-            <FrameLayout
+            <Button
                 android:id="@+id/btnSend"
-                android:layout_width="48dp"
+                android:layout_width="wrap_content"
                 android:layout_height="48dp"
-                android:background="@drawable/bg_send_button"
-                android:clickable="true"
-                android:focusable="true">
-                <ImageView
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:layout_gravity="center"
-                    android:src="@drawable/ic_send"
-                    app:tint="#FFFFFF" />
-            </FrameLayout>
+                android:paddingHorizontal="16dp"
+                android:text="@string/send_photo"
+                android:textAllCaps="false"
+                android:textColor="@android:color/white"
+                android:background="@drawable/primary_button_bg" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

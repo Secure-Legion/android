@@ -27,7 +27,7 @@ class DownloadMessageService : Service() {
         private const val NOTIFICATION_ID = 2002
         private const val CHANNEL_ID = "download_message_channel"
         // High-priority channel for message arrival notifications (same channel TorService creates)
-        private const val MESSAGE_CHANNEL_ID = "message_auth_channel_v2"
+        private const val MESSAGE_CHANNEL_ID = DirectMessageNotifications.CHANNEL_ID
 
         const val EXTRA_CONTACT_ID = "EXTRA_CONTACT_ID"
         const val EXTRA_CONTACT_NAME = "EXTRA_CONTACT_NAME"
@@ -930,7 +930,7 @@ class DownloadMessageService : Service() {
             .setContentIntent(pendingIntent)
             // Group-tag the notification so ChatActivity.cancelNotificationsForContact()
             // can clear it when the user opens that specific chat. Matches the group
-            // tag TorService.showMessageNotification() uses (7965).
+            // group used by DirectMessageNotifications.
             .setGroup("MESSAGES_${currentContactId}")
             .build()
 

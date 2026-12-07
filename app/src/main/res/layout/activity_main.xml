@@ -17,12 +17,6 @@
         android:background="@color/header_bg"
         app:layout_constraintTop_toTopOf="parent">
 
-        <!-- Status bar spacer -->
-        <View
-            android:id="@+id/topBar"
-            android:layout_width="match_parent"
-            android:layout_height="1dp" />
-
         <!-- Title Row with Tor Status Dot -->
         <LinearLayout
             android:id="@+id/headerTitleRow"

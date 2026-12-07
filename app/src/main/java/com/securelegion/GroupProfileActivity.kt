@@ -11,9 +11,6 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.securelegion.crypto.KeyManager
 import com.securelegion.database.SecureLegionDatabase
@@ -178,7 +175,6 @@ class GroupProfileActivity : BaseActivity() {
         initializeViews()
         setupClickListeners()
         loadGroupData()
-        setupBottomNav()
     }
 
     private fun initializeViews() {
@@ -834,12 +830,6 @@ class GroupProfileActivity : BaseActivity() {
                 Log.e(TAG, "Failed to save group icon", e)
             }
         }
-    }
-
-    private fun setupBottomNav() {
-        // Bottom nav removed from this screen — keep window-insets handling
-        // so content respects gesture-nav bar.
-        WindowCompat.setDecorFitsSystemWindows(window, false)
     }
 
     private fun startActivityWithSlideAnimation(intent: Intent) {
