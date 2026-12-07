@@ -61,13 +61,11 @@
             android:name=".MainActivity"
             android:exported="false"
             android:launchMode="singleTask"
-            android:screenOrientation="portrait"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".VaultActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
+            android:exported="false" />
 
         <activity
             android:name=".PremiumActivity"
@@ -75,11 +73,13 @@
 
         <activity
             android:name=".ChatActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="false"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".ImagePreviewActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
@@ -87,13 +87,11 @@
         <activity
             android:name=".VoiceCallActivity"
             android:exported="false"
-            android:screenOrientation="portrait"
             android:launchMode="singleTop" />
 
         <activity
             android:name=".IncomingCallActivity"
             android:exported="false"
-            android:screenOrientation="portrait"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:excludeFromRecents="true" />
@@ -105,7 +103,7 @@
         <activity
             android:name=".NewCallActivity"
             android:exported="false"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".CallHistoryActivity"
@@ -125,18 +123,17 @@
 
         <activity
             android:name=".TorHealthActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
+            android:exported="false" />
 
         <activity
             android:name=".ComposeActivity"
             android:exported="false"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".AddFriendActivity"
             android:exported="false"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".RecentTransactionsActivity"
@@ -144,8 +141,7 @@
 
         <activity
             android:name=".QRScannerActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
+            android:exported="false" />
 
         <activity
             android:name=".BackupSeedPhraseActivity"
@@ -169,8 +165,7 @@
         <activity
             android:name=".LockActivity"
             android:exported="false"
-            android:screenOrientation="portrait"
-            android:windowSoftInputMode="adjustNothing" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".SettingsActivity"
@@ -187,12 +182,11 @@
         <activity
             android:name=".DuressPinActivity"
             android:exported="false"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".WalletIdentityActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
+            android:exported="false" />
 
         <activity
             android:name=".WalletActivity"
@@ -201,7 +195,7 @@
         <activity
             android:name=".DevicePasswordActivity"
             android:exported="false"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".NotificationsActivity"
@@ -226,18 +220,22 @@
         <activity
             android:name=".SupportComposerActivity"
             android:exported="false"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".DevicesActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="false" />
 
         <activity
             android:name=".LinkDeviceActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="false" />
 
         <activity
             android:name=".LinkedMessengerActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"
             android:exported="false" />
 
         <activity
@@ -246,13 +244,11 @@
 
         <activity
             android:name=".BridgeActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
+            android:exported="false" />
 
         <activity
             android:name=".CommunicationModeActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
+            android:exported="false" />
 
         <activity
             android:name=".AutoLockActivity"
@@ -261,29 +257,27 @@
         <activity
             android:name=".WipeAccountActivity"
             android:exported="false"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".WelcomeActivity"
             android:exported="false"
-            android:screenOrientation="portrait"
             android:theme="@style/Theme.SecureLegion.NoStartingWindow" />
 
         <activity
             android:name=".CreateAccountActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="false"
-            android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".AccountCreatedActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
+            android:exported="false" />
 
         <activity
             android:name=".RestoreAccountActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="false"
-            android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
@@ -293,22 +287,22 @@
         <activity
             android:name=".SendActivity"
             android:exported="false"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".SendMoneyActivity"
             android:exported="false"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".SwapActivity"
             android:exported="false"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".RequestMoneyActivity"
             android:exported="false"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".ContactOptionsActivity"
@@ -317,7 +311,7 @@
         <activity
             android:name=".CreateGroupActivity"
             android:exported="false"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".GroupProfileActivity"
@@ -334,7 +328,7 @@
         <activity
             android:name=".EditAdminRightsActivity"
             android:exported="false"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".GroupPermissionsActivity"
@@ -358,8 +352,9 @@
 
         <activity
             android:name=".GroupChatActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="false"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
 
         <activity
@@ -377,12 +372,12 @@
         <activity
             android:name=".CreateWalletActivity"
             android:exported="false"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".ImportWalletActivity"
             android:exported="false"
-            android:windowSoftInputMode="adjustPan" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".TransferDetailsActivity"
@@ -391,7 +386,7 @@
         <activity
             android:name=".stresstest.StressTestActivity"
             android:exported="false"
-            android:windowSoftInputMode="adjustNothing" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".RequestDetailsActivity"

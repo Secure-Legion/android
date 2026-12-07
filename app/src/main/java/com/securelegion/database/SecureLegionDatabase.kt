@@ -1661,26 +1661,7 @@ abstract class SecureLegionDatabase : RoomDatabase() {
                         super.onOpen(db)
                         createDeviceReactionCaptureTriggers(db)
 
-                        // Emergency CursorWindow protection: nuke oversized inline blobs.
-                        // Break-glass recovery for legacy rows with multi-MB base64 data.
-                        // Primary defense is LITE_COLS in MessageDao (CASE/NULL AS in queries).
-                        // New images are stored as files (not inline base64), so this only
-                        // fires for legacy data from before the file-based storage fix.
-                        // Threshold 1.8MB: matches LITE_COLS CASE threshold.
-                        try {
-                            db.execSQL("""
-                                UPDATE messages SET attachmentData = NULL
-                                WHERE attachmentData IS NOT NULL AND length(attachmentData) > 1800000
-                            """.trimIndent())
-                            db.execSQL("""
-                                UPDATE messages SET encryptedPayload = NULL
-                                WHERE encryptedPayload IS NOT NULL AND length(encryptedPayload) > 1800000
-                            """.trimIndent())
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Failed to clean oversized blobs", e)
-                        }
-
-                        Log.i(TAG, "Database opened (blob cleanup applied)")
+                        Log.i(TAG, "Database opened")
                     }
                 })
                 .build()

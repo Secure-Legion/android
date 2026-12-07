@@ -1629,8 +1629,7 @@ class TorService : Service() {
         private const val RESTART_REQUEST_CODE = 1001
         private const val CHANNEL_ID = "tor_service_channel"
         private const val CHANNEL_NAME = "Tor Hidden Service"
-        private const val AUTH_CHANNEL_ID = "message_auth_channel_v2" // Changed to v2 to recreate with sound
-        private const val AUTH_CHANNEL_NAME = "Friend Requests & Messages"
+        private const val AUTH_CHANNEL_ID = DirectMessageNotifications.CHANNEL_ID
 
         // Network stabilization window - wait after network change before listener rebind
         private const val NETWORK_STABILIZATION_WINDOW_MS = 45_000L // 45 seconds
@@ -8018,7 +8017,8 @@ class TorService : Service() {
                                        messageType != com.securelegion.database.entities.Message.MESSAGE_TYPE_REACTION
                     if (isNotifiable) {
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            showMessageNotification(contact.nickname ?: contact.displayName, messageContent, contact.id)
+                            DirectMessageNotifications.showPrimary(this@TorService, messageId, contact.id,
+                                contact.nickname ?: contact.displayName, messageContent)
                         }
                     }
                 } catch (e: Exception) {
@@ -8418,7 +8418,7 @@ class TorService : Service() {
             0
         }
 
-        // Per-message notifications (see showMessageNotification + DownloadMessageService
+        // Per-message notifications (see DirectMessageNotifications and DownloadMessageService
         // success notifications) already cover the "you have unread messages" case —
         // posting a separate "You have N pending messages" summary at id 999 duplicated
         // them and read as redundant noise. We still cancel the legacy id here so any
@@ -8662,7 +8662,8 @@ class TorService : Service() {
 
                 // Show notification on main thread
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    showMessageNotification(contact.nickname ?: contact.displayName, messageText, contact.id)
+                    DirectMessageNotifications.showPrimary(this@TorService, deterministicMessageId, contact.id,
+                        contact.nickname ?: contact.displayName, messageText)
                 }
 
                 // Send read receipt if required
@@ -8700,96 +8701,6 @@ class TorService : Service() {
         }.start()
     }
 
-    /**
-     * Show notification for received message with preview and actions
-     */
-    private fun showMessageNotification(senderName: String, messageText: String, contactId: Long) {
-        // Skip LockActivity if no password is set or app is already unlocked.
-        val isUnlocked = com.securelegion.utils.SessionManager.isUnlocked(this)
-        val hasPassword = try {
-            KeyManager.getInstance(this).isDevicePasswordSet()
-        } catch (_: Exception) { false }
-        val needsLock = !isUnlocked && hasPassword
-
-        val openChatIntent = if (!needsLock) {
-            Intent(this, ChatActivity::class.java).apply {
-                putExtra(ChatActivity.EXTRA_CONTACT_ID, contactId)
-                putExtra(ChatActivity.EXTRA_CONTACT_NAME, senderName)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-        } else {
-            Intent(this, LockActivity::class.java).apply {
-                putExtra("TARGET_ACTIVITY", "ChatActivity")
-                putExtra(ChatActivity.EXTRA_CONTACT_ID, contactId)
-                putExtra(ChatActivity.EXTRA_CONTACT_NAME, senderName)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-        }
-        val openChatPendingIntent = PendingIntent.getActivity(
-            this,
-            contactId.toInt(),
-            openChatIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        val replyIntent = if (!needsLock) {
-            Intent(this, ChatActivity::class.java).apply {
-                putExtra(ChatActivity.EXTRA_CONTACT_ID, contactId)
-                putExtra(ChatActivity.EXTRA_CONTACT_NAME, senderName)
-                putExtra("FOCUS_INPUT", true)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-        } else {
-            Intent(this, LockActivity::class.java).apply {
-                putExtra("TARGET_ACTIVITY", "ChatActivity")
-                putExtra(ChatActivity.EXTRA_CONTACT_ID, contactId)
-                putExtra(ChatActivity.EXTRA_CONTACT_NAME, senderName)
-                putExtra("FOCUS_INPUT", true)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-        }
-        val replyPendingIntent = PendingIntent.getActivity(
-            this,
-            (contactId + 10000).toInt(),
-            replyIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        // Privacy-first: only show message content if user explicitly enabled it
-        // Default is OFF — notifications show "New message" to protect content on lock screen
-        val notifPrefs = getSharedPreferences("notifications_prefs", android.content.Context.MODE_PRIVATE)
-        val showContent = notifPrefs.getBoolean("message_content_enabled", false)
-
-        val displayText = if (showContent) {
-            if (messageText.length > 100) messageText.take(100) + "..." else messageText
-        } else {
-            "New message"
-        }
-
-        // Use unique notification ID per MESSAGE (not per contact)
-        // Each message gets its own notification that can be dismissed independently
-        // Use current time millis to ensure uniqueness
-        val messageNotificationId = (System.currentTimeMillis() % 100000).toInt() + 10000
-
-        // Build notification
-        val notification = NotificationCompat.Builder(this, AUTH_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_shield)
-            .setContentTitle(senderName)
-            .setContentText(displayText)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setAutoCancel(true)
-            .setContentIntent(openChatPendingIntent)
-            .addAction(R.drawable.ic_send, "Reply", replyPendingIntent)
-            .setGroup("MESSAGES_${contactId}") // Group messages by contact
-            .build()
-
-        // Show notification - each message gets unique ID
-        val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager.notify(messageNotificationId, notification)
-
-        Log.i(TAG, "Message notification shown for $senderName (unique ID: $messageNotificationId)")
-    }
 
     /**
      * Central predicate + side-effects for a batch of applied CRDT ops.
@@ -9020,24 +8931,6 @@ class TorService : Service() {
                 enableVibration(false)
             }
 
-            // Message authentication channel (high priority)
-            val authChannel = NotificationChannel(
-                AUTH_CHANNEL_ID,
-                AUTH_CHANNEL_NAME,
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Friend requests and message approvals"
-                setShowBadge(true)
-                enableVibration(true)
-                enableLights(true)
-                setSound(
-                    android.provider.Settings.System.DEFAULT_NOTIFICATION_URI,
-                    android.media.AudioAttributes.Builder()
-                        .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
-                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-            }
 
             // Badge channel (for app icon badge with unread count)
             val badgeChannel = NotificationChannel(
@@ -9051,7 +8944,6 @@ class TorService : Service() {
 
             val notificationManager = getSystemService(NotificationManager::class.java)
             notificationManager.createNotificationChannel(serviceChannel)
-            notificationManager.createNotificationChannel(authChannel)
             notificationManager.createNotificationChannel(badgeChannel)
         }
     }

@@ -1,0 +1,33 @@
+Secure cross-platform media handoff
+Android build 56, 24 November 2026
+
+Give DESKTOP-HANDOFF.txt to the Flutter developer and IOS-HANDOFF.txt to the
+iOS developer. The archive includes four generated test files. They contain
+synthetic image data and can be copied directly to a test device.
+
+Fixture                 Input bytes    What it checks
+at-limit.gif              4,194,304    An unedited GIF passes byte for byte
+one-byte-over.gif         4,194,305    One byte triggers animated resizing
+busy.gif                  5,088,656    136 distinct frames with 60 ms timing
+camera.jpg                8,802,628    A large 3200 by 2400 still photo
+
+The boundary GIFs have two colored frames, 80 ms and 120 ms, with two repeats
+after the first play. Legal comment blocks give them their exact input sizes.
+The busy GIF uses moving image data to exercise a real resize. Verify original
+file integrity using fixtures/SHA256SUMS.txt. The hashes apply to the provided
+files and to byte-preserving transfers.
+
+Android verification
+
+74 JVM tests and 20 Android emulator tests passed on this build.
+
+The boundary test reopened the sender's encrypted database, retried the exact
+sealed 4 MiB message, verified identical image bytes in the receiver's stored
+file, replayed the incoming message, and accepted the storage acknowledgment.
+It used two test identities on an Android emulator. The older Android send
+path also recovered a full-size image's encrypted retry payload after reopen.
+
+Android resized busy.gif to 2,923,548 bytes with the same 136 frames and
+8,160 ms of playback. It resized camera.jpg to 662,833 bytes. Direct tests
+between the Android, iOS and desktop apps are the release checks assigned in
+the two handoffs.

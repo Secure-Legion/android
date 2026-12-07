@@ -12,7 +12,6 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.view.WindowManager
 import android.util.Log
-import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -39,10 +38,6 @@ class SplashActivity : AppCompatActivity() {
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE
         )
-
-        // Black status bar (matches splash screen)
-        @Suppress("DEPRECATION") // edge-to-edge refactor pending
-        run { window.statusBarColor = android.graphics.Color.BLACK }
 
         // Request notification permission on Android 13+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

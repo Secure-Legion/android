@@ -16,9 +16,11 @@ internal class DeviceChatPayloadStore(
     },
     private val linked: LinkedChatStore? = null
 ) {
+    /** The return value selects the storage ACK. Publish insert events only after the caller commits. */
     fun apply(db: SupportSQLiteDatabase, senderAccount: ByteArray,
               logicalId: String, plaintext: ByteArray,
-              nowMs: Long = System.currentTimeMillis()): Boolean {
+              nowMs: Long = System.currentTimeMillis(),
+              onMessageInserted: () -> Unit = {}): Boolean {
         require(db.inTransaction() && senderAccount.size == 32 &&
             logicalId.matches(Regex("dev_[A-Za-z0-9_-]{43}")) &&
             plaintext.size in 15..(5 * 1024 * 1024 + 64) && plaintext[0] == 1.toByte())
@@ -124,12 +126,13 @@ internal class DeviceChatPayloadStore(
             else -> error("Validated above")
         }
         if (linked != null) {
-            val ready = linked.applyDirect(db, senderAccount,
+            val inserted = linked.insertDirect(db, senderAccount,
                 logicalId, content, messageType, timestamp, mediaPath,
                 duration, replyTo, sticker,
                 if (ttl == 0L) null else ttl.toDouble() / 1_000.0)
             controls.drainForMessage(db, senderAccount, nowMs)
-            return ready
+            if (inserted) onMessageInserted()
+            return false
         }
         db.execSQL("INSERT INTO messages " +
             "(contactId,messageId,encryptedContent,isSentByMe,timestamp,status," +
@@ -145,6 +148,7 @@ internal class DeviceChatPayloadStore(
                 duration, if (messageType == "VOICE") mediaPath else null,
                 replyTo, if (ttl == 0L) null else ttl.toDouble() / 1_000.0))
         controls.drainForMessage(db, senderAccount, nowMs)
+        onMessageInserted()
         return false
     }
 

@@ -10,6 +10,8 @@ import com.securelegion.database.DeviceRosterStore
 import com.securelegion.database.SecureLegionDatabase
 import com.securelegion.database.entities.Contact
 import com.securelegion.sync.DeviceTransportFrame
+import com.securelegion.sync.DeviceSyncMediaFiles
+import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -69,6 +71,35 @@ class DeviceChatOutboundDeviceTest {
                             assertEquals(1, it.getInt(0))
                             assertEquals(19, it.getInt(1))
                         }
+                    val image = Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jq1kAAAAASUVORK5CYII=", Base64.DEFAULT)
+                    val files = DeviceSyncMediaFiles(context, { it.copyOf() }, { it.copyOf() })
+                    val outbound = DeviceChatOutboundStore(context, database, DeviceRosterStore(database),
+                        localAccount, { "ENC1:test-$it" })
+                    val imageId = files.queueOutgoing("IMAGE", image.copyOf()) { path ->
+                        val alias = File(context.cacheDir, "../files/image_messages/${File(path).name}")
+                        outbound.queueApplication(contact, "", image, 0x02, null, false, mediaPath = alias.path)
+                    }
+                    val saved = runBlocking { database.messageDao().getMessageByMessageId(imageId) }!!
+                    val storedImage = File(requireNotNull(saved.attachmentData))
+                    try {
+                        assertEquals("IMAGE", saved.messageType)
+                        assertTrue(storedImage.readBytes().contentEquals(image))
+                        db.query(SimpleSQLiteQuery("SELECT plaintext FROM device_transport_jobs WHERE logical_id=?",
+                            arrayOf(imageId))).use {
+                            assertTrue(it.moveToFirst())
+                            val frame = it.getBlob(0)
+                            assertEquals(2, frame[13].toInt())
+                            assertTrue(frame.copyOfRange(14, frame.size).contentEquals(image))
+                        }
+                    } finally { storedImage.delete() }
+                    var rejectedPath: String? = null
+                    val rejected = runCatching {
+                        files.queueOutgoing("IMAGE", image.copyOf()) { path ->
+                            rejectedPath = path
+                            error("Simulated queue failure")
+                        }
+                    }
+                    assertTrue(rejected.isFailure && !File(requireNotNull(rejectedPath)).exists())
                 } finally {
                     db.execSQL("DELETE FROM messages WHERE contactId=?", arrayOf(contactId))
                     db.execSQL("DELETE FROM device_transport_jobs WHERE account_ed=?",

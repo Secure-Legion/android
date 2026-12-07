@@ -7,9 +7,6 @@ import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -104,7 +101,6 @@ class GroupMembersActivity : BaseActivity() {
         setupRecyclerView()
         setupAlphabetIndex()
         loadGroupMembers()
-        setupBottomNav()
     }
 
     override fun onResume() {
@@ -602,11 +598,6 @@ class GroupMembersActivity : BaseActivity() {
             }
             startActivity(intent)
         }
-    }
-
-    private fun setupBottomNav() {
-        // Bottom nav removed from this screen — keep edge-to-edge window handling.
-        WindowCompat.setDecorFitsSystemWindows(window, false)
     }
 
     private fun startActivityWithSlideAnimation(intent: Intent) {

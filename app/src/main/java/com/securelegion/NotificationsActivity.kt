@@ -110,7 +110,7 @@ class NotificationsActivity : AppCompatActivity() {
             prefs.getBoolean("notifications_enabled", true)
         }
 
-        val messageContentEnabled = prefs.getBoolean("message_content_enabled", true)
+        val messageContentEnabled = prefs.getBoolean("message_content_enabled", false)
         val soundEnabled = prefs.getBoolean("sound_enabled", true)
 
         // Update UI to reflect loaded settings

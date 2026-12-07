@@ -7,6 +7,7 @@ import com.securelegion.crypto.KeyManager
 import com.securelegion.crypto.LocalDeviceIdentity
 import com.securelegion.database.entities.Contact
 import com.securelegion.sync.DeviceTransportFrame
+import java.io.File
 
 /** One visible C0 chat event and all recipient-device obligations in one commit. */
 internal class DeviceChatOutboundStore(
@@ -20,6 +21,13 @@ internal class DeviceChatOutboundStore(
                 roster: DeviceRosterStore, keyManager: KeyManager) : this(context,
         database, roster, keyManager.getSigningPublicKey(),
         keyManager::encryptDeviceSyncContent)
+
+    private fun isStoredAttachment(path: String?, type: String): Boolean {
+        if (path == null) return false
+        val directory = File(context.filesDir, if (type == "IMAGE") "image_messages" else "voice_messages")
+        val file = File(path).canonicalFile
+        return file.parentFile == directory.canonicalFile && file.isFile
+    }
 
     /** Seedless linked profiles have wallet-free contacts and a separate view. */
     fun queueLinkedText(recipientAccount: ByteArray, text: String,
@@ -44,13 +52,11 @@ internal class DeviceChatOutboundStore(
             text.toByteArray(Charsets.UTF_8).size <= 65_536 &&
             body.contentEquals(text.toByteArray(Charsets.UTF_8)) &&
             mediaPath == null && voiceDuration == null)
-        else require(text.isEmpty() && mediaPath != null &&
-            mediaPath.startsWith(context.filesDir.canonicalPath +
-                java.io.File.separator) &&
+        else require(text.isEmpty() && isStoredAttachment(mediaPath, messageType) &&
             (messageType == "IMAGE" && body.size in 1..4 * 1024 * 1024 &&
                 voiceDuration == null || messageType == "VOICE" &&
                 body.size in 5..(5 * 1024 * 1024 + 4) &&
-                voiceDuration != null && voiceDuration in 1..600))
+                voiceDuration != null && voiceDuration in 1..600)) { "Invalid outgoing attachment" }
         val signedRoster = roster.fetchSignedRoster(recipientAccount)
         if (signedRoster == null) {
             require(type == 0x00) { "The primary device is required to send media to a pre-sync contact" }
@@ -142,12 +148,11 @@ internal class DeviceChatOutboundStore(
         if (messageType == "TEXT") require(text.isNotBlank() &&
             text.toByteArray(Charsets.UTF_8).size <= 65_536 && body.size <= 67_000 &&
             mediaPath == null && voiceDuration == null)
-        else require(text.isEmpty() && mediaPath != null &&
-            mediaPath.startsWith(context.filesDir.canonicalPath + java.io.File.separator) &&
+        else require(text.isEmpty() && isStoredAttachment(mediaPath, messageType) &&
             (messageType == "IMAGE" && body.size <= 4 * 1024 * 1024 &&
                 voiceDuration == null || messageType == "VOICE" &&
                 voiceDuration != null && voiceDuration in 1..600 &&
-                body.size in 5..(5 * 1024 * 1024 + 4)))
+                body.size in 5..(5 * 1024 * 1024 + 4))) { "Invalid outgoing attachment" }
         val signedRoster = roster.fetchSignedRoster(recipientAccount)
             ?: throw IllegalStateException("Recipient device roster unavailable")
         LocalDeviceIdentity.loadExisting(context).use { identity ->

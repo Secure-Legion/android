@@ -23,9 +23,7 @@ import pl.droidsonroids.gif.GifImageView
 /**
  * GIF picker that pulls animated GIFs from the device's photo library.
  *
- * Replaces the previous bundled-assets approach (Giphy ToS compliance).
- * Returns raw GIF bytes via callback so they can be sent through the
- * existing image pipeline (wire type 0x09) without re-encoding.
+ * The chat opens the selected URI in its attachment preview.
  */
 class GifPickerView @JvmOverloads constructor(
     context: Context,
@@ -36,13 +34,12 @@ class GifPickerView @JvmOverloads constructor(
     private val gifGrid: RecyclerView
     private val placeholder: TextView
     private val manageButton: TextView
-    private var onGifSelected: ((ByteArray) -> Unit)? = null
+    private var onGifSelected: ((Uri) -> Unit)? = null
 
     private val gifUris = mutableListOf<Uri>()
 
     companion object {
         private const val TAG = "GifPicker"
-        private const val MAX_GIF_BYTES = 4_194_304 // 4MB — matches iOS image cap
         const val REQUEST_CODE_MEDIA_PERMISSION = 8817
     }
 
@@ -73,7 +70,7 @@ class GifPickerView @JvmOverloads constructor(
         // so the grid reloads after the user grants access.
     }
 
-    fun setOnGifSelectedListener(listener: (ByteArray) -> Unit) {
+    fun setOnGifSelectedListener(listener: (Uri) -> Unit) {
         onGifSelected = listener
     }
 
@@ -177,34 +174,8 @@ class GifPickerView @JvmOverloads constructor(
             gifGrid.visibility = View.VISIBLE
             placeholder.visibility = View.GONE
             gifGrid.adapter = GifAdapter(gifUris) { uri ->
-                loadAndEmitGif(uri)
+                onGifSelected?.invoke(uri)
             }
-        }
-    }
-
-    private fun loadAndEmitGif(uri: Uri) {
-        try {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
-                input.readBytes()
-            } ?: return
-
-            if (bytes.size > MAX_GIF_BYTES) {
-                val mb = bytes.size / 1024 / 1024
-                Log.w(TAG, "GIF too large: ${mb}MB (max 4MB)")
-                com.securelegion.utils.ThemedToast.show(context, "GIF too large (${mb}MB). Max 4MB.")
-                return
-            }
-
-            // Validate GIF magic bytes
-            if (bytes.size < 4 || bytes[0] != 0x47.toByte() || bytes[1] != 0x49.toByte() ||
-                bytes[2] != 0x46.toByte() || bytes[3] != 0x38.toByte()) {
-                Log.w(TAG, "File is not a valid GIF")
-                return
-            }
-
-            onGifSelected?.invoke(bytes)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to load GIF bytes from $uri", e)
         }
     }
 

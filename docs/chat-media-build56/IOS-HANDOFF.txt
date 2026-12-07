@@ -1,0 +1,37 @@
+Secure iOS handoff for Android build 56 media compatibility
+24 November 2026
+
+iOS build 61 already has the agreed image limit. ChatDetailView.sendGifData
+preserves GIFs through 4,194,304 bytes and targets 3,900,000 bytes for larger
+GIFs. MessageReceiver accepts an image body through 4,194,304 bytes. Android
+56 now uses these sizes in both primary and linked chats.
+
+One playback difference to fix on iOS
+
+In Secure/Chats/ChatDetailView.swift, downsizeGIF writes
+kCGImagePropertyGIFLoopCount as 0 for every re-encoded GIF. A finite-loop
+animation then plays forever. Read the global GIF properties from the source
+and copy its loop count, preserving an absent loop extension for a single
+play. Keep the per-frame delays and transparency. The source below is from
+Secure-Legion/ios-app at 44fa8fcbe75722939d82a606920a580f81024a77.
+
+https://github.com/Secure-Legion/ios-app/blob/44fa8fcbe75722939d82a606920a580f81024a77/Secure/Chats/ChatDetailView.swift#L1915
+
+Cross-platform acceptance
+
+1. Import at-limit.gif from fixtures/ into Photos. Send through the GIF path
+   to Android 56 and also from Android to iOS. Compare the received encoded
+   bytes to SHA256SUMS.txt. A file exactly at the cap should retain its bytes.
+2. Send one-byte-over.gif in both directions. It should remain animated for
+   200 ms per cycle, with two repeats after the initial play. Check that it
+   stops. This file exercises the iOS loop-count case above.
+3. Send busy.gif. Check all 136 frames and 8,160 ms per cycle. Different
+   encoders can produce different sizes. Check the target size and playback
+   properties instead of comparing hashes after a resize.
+4. Send camera.jpg through the still-photo path. Check orientation, visible
+   preview edits, exactly one received image, and a delivered receipt. Repeat
+   the boundary GIF with a linked device and after interrupting and retrying a
+   send. Record the build numbers, encoded byte lengths, and receipt outcome.
+
+These tests use the existing image type and receipt format. No protocol
+version bump is needed for this change.

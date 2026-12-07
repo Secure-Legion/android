@@ -13,4 +13,9 @@
          "LOGIN" is generic UI copy and should localize per locale. -->
     <string name="bracket_label_secure" translatable="false">[ SECURE ]</string>
     <string name="bracket_label_login">[ LOGIN ]</string>
+    <string name="send_photo">Send photo</string>
+    <string name="preparing_attachment">Preparing…</string>
+    <string name="photo_draw">Draw</string>
+    <string name="photo_crop">Crop</string>
+    <string name="photo_add_text">Add text</string>
 </resources>

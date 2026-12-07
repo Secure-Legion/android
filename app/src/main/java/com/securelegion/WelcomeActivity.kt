@@ -34,10 +34,6 @@ class WelcomeActivity : AppCompatActivity() {
             WindowManager.LayoutParams.FLAG_SECURE
         )
 
-        // Black status bar with light icons (matches iOS)
-        @Suppress("DEPRECATION") // edge-to-edge refactor pending
-        run { window.statusBarColor = Color.BLACK }
-
         setContentView(R.layout.activity_welcome)
 
         setupClickListeners()

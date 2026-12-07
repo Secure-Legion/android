@@ -179,9 +179,11 @@ class MessageService(private val context: Context) {
                 return blobTarget
             }
             if (blobTarget != null) {
-                val rows = database.messageDao().getBlobLookupRows(contactId)
+                val dao = database.messageDao()
+                dao.getMessageByCorrelationId(blobTarget)?.let { if (it.contactId == contactId) return it.messageId }
+                val rows = dao.getBlobLookupRows(contactId)
                 val mapped = rows.firstOrNull { row ->
-                    val computedBlob = row.encryptedPayload?.let { computeBlobMessageIdFromEncryptedPayload(it) }
+                    val computedBlob = dao.getEncryptedPayload(row.id)?.let { computeBlobMessageIdFromEncryptedPayload(it) }
                     computedBlob == blobTarget
                 }?.messageId
                 if (!mapped.isNullOrBlank()) return mapped
@@ -1053,12 +1055,12 @@ class MessageService(private val context: Context) {
                     (durationSeconds ushr ((3 - i) * 8)).toByte()
                 audioBytes.copyInto(body, 4)
                 try {
-                    val path = DeviceSyncMediaFiles(context, keyManager).storeRaw(
-                        "VOICE", UUID.randomUUID().toString(), audioBytes.copyOf())
-                    val logical = DeviceChatOutboundStore(context, database,
-                        voiceRoster, keyManager).queueApplication(contact, "", body, 0x01,
-                        selfDestructDurationMs, false, mediaPath = path,
-                        voiceDuration = durationSeconds)
+                    val logical = DeviceSyncMediaFiles(context, keyManager)
+                        .queueOutgoing("VOICE", audioBytes.copyOf()) { path ->
+                            DeviceChatOutboundStore(context, database, voiceRoster, keyManager)
+                                .queueApplication(contact, "", body, 0x01, selfDestructDurationMs,
+                                    false, mediaPath = path, voiceDuration = durationSeconds)
+                        }
                     val saved = database.messageDao().getMessageByMessageId(logical)
                         ?: throw IllegalStateException("Committed C0 voice unavailable")
                     runCatching { onMessageSaved?.invoke(saved) }
@@ -1275,11 +1277,12 @@ class MessageService(private val context: Context) {
                 val body = Base64.decode(imageBase64, Base64.NO_WRAP)
                 try {
                     require(body.size in 1..4 * 1024 * 1024)
-                    val path = DeviceSyncMediaFiles(context, keyManager).storeRaw(
-                        "IMAGE", UUID.randomUUID().toString(), body.copyOf())
-                    val logical = DeviceChatOutboundStore(context, database,
-                        imageRoster, keyManager).queueApplication(contact, "", body, 0x02,
-                        selfDestructDurationMs, false, mediaPath = path)
+                    val logical = DeviceSyncMediaFiles(context, keyManager)
+                        .queueOutgoing("IMAGE", body.copyOf()) { path ->
+                            DeviceChatOutboundStore(context, database, imageRoster, keyManager)
+                                .queueApplication(contact, "", body, 0x02, selfDestructDurationMs,
+                                    false, mediaPath = path)
+                        }
                     val saved = database.messageDao().getMessageByMessageId(logical)
                         ?: throw IllegalStateException("Committed C0 image unavailable")
                     runCatching { onMessageSaved?.invoke(saved) }

@@ -26,9 +26,6 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -206,37 +203,6 @@ class MainActivity : BaseActivity() {
         }
 
         setContentView(R.layout.activity_main)
-
-        // Enable edge-to-edge display (important for display cutouts)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-
-        // Handle window insets for top bar and bottom navigation
-        val rootView = findViewById<View>(android.R.id.content)
-        val topBar = findViewById<View>(R.id.topBar)
-        val bottomNav = findViewById<View>(R.id.bottomNav)
-
-        ViewCompat.setOnApplyWindowInsetsListener(rootView) { view, windowInsets ->
-            val insets = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                WindowInsetsCompat.Type.displayCutout()
-            )
-
-            // Apply top inset to top bar spacer (for status bar and display cutout)
-            topBar.layoutParams = topBar.layoutParams.apply {
-                height = insets.top
-            }
-
-            // Move bottom nav pill ABOVE system bars (margin, not padding)
-            // Padding would squish icons inside the fixed-height pill;
-            // margin moves the entire pill up while keeping content centered
-            val navParams = bottomNav.layoutParams as androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
-            navParams.bottomMargin = (20 * resources.displayMetrics.density).toInt() + insets.bottom
-            bottomNav.layoutParams = navParams
-
-            Log.d("MainActivity", "Applied window insets - top: ${insets.top}, bottom: ${insets.bottom}, left: ${insets.left}, right: ${insets.right}")
-
-            windowInsets
-        }
 
         Log.d("MainActivity", "onCreate - initializing views")
 

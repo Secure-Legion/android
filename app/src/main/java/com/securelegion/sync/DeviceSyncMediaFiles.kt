@@ -6,6 +6,7 @@ import com.securelegion.crypto.KeyManager
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.UUID
 
 /** Store validated own-device media as encrypted, immutable private files. */
 internal class DeviceSyncMediaFiles(
@@ -15,6 +16,17 @@ internal class DeviceSyncMediaFiles(
 ) {
     constructor(context: Context, keyManager: KeyManager) : this(context,
         keyManager::encryptImageFile, keyManager::encryptVoiceFile)
+
+    fun <T> queueOutgoing(type: String, bytes: ByteArray, queue: (String) -> T): T {
+        val path = storeRaw(type, UUID.randomUUID().toString(), bytes)
+        var committed = false
+        try {
+            return queue(path).also { committed = true }
+        } finally {
+            if (!committed) File(path).delete()
+        }
+    }
+
     fun store(message: DeviceSyncMessageDelta.Message): String {
         require(message.type == "IMAGE" || message.type == "VOICE")
         val bytes = if (message.type == "IMAGE") {
@@ -42,7 +54,7 @@ internal class DeviceSyncMediaFiles(
             val target = File(directory, filename)
             if (target.exists()) {
                 require(target.isFile && target.length() > 28)
-                return target.absolutePath
+                return target.canonicalPath
             }
             val encrypted = if (type == "IMAGE") encryptImage(bytes)
                 else encryptVoice(bytes)
@@ -56,7 +68,7 @@ internal class DeviceSyncMediaFiles(
                     check(temporary.renameTo(target) || target.exists())
                 } finally { temporary.delete() }
             } finally { encrypted.fill(0) }
-            return target.absolutePath
+            return target.canonicalPath
         } finally { bytes.fill(0) }
     }
 
