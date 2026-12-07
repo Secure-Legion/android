@@ -9,7 +9,9 @@ plugins {
 }
 
 // Load keystore properties
-val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystorePropertiesFile = rootProject.file("keystore.properties").let { local ->
+    if (local.exists()) local else rootProject.projectDir.parentFile.resolve("keystore.properties")
+}
 val keystoreProperties = Properties()
 if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
@@ -33,7 +35,7 @@ android {
         applicationId = "com.securelegion"
         minSdk = 29  // Android 10+
         targetSdk = 36
-        versionCode = 38
+        versionCode = 56
         versionName = "1.0.0"
 
         // Keep the package aligned with the native build matrix. The removed legacy x86 binary
@@ -52,7 +54,8 @@ android {
     signingConfigs {
         create("release") {
             if (keystorePropertiesFile.exists()) {
-                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+                storeFile = keystorePropertiesFile.parentFile.resolve(
+                    keystoreProperties.getProperty("storeFile"))
                 storePassword = keystoreProperties.getProperty("storePassword")
                 keyAlias = keystoreProperties.getProperty("keyAlias")
                 keyPassword = keystoreProperties.getProperty("keyPassword")
@@ -329,7 +332,6 @@ dependencies {
 
     // QR Code generation
     implementation("com.google.zxing:core:3.5.2")
-    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     // CameraX for QR scanning (1.4.0+ required for 16KB page size support)
     val cameraxVersion = "1.4.0"
@@ -378,6 +380,7 @@ dependencies {
 
     // GIF rendering in chat bubbles and GIF picker
     implementation("pl.droidsonroids.gif:android-gif-drawable:1.2.29")
+    implementation("com.shakster:gifkt:0.3.0")
 
     // Photo crop/rotate before sending (UCrop - battle-tested crop UI)
     implementation("com.github.yalantis:ucrop:2.2.11")

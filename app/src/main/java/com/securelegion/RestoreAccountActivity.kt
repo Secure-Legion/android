@@ -9,9 +9,6 @@ import android.view.View
 import android.widget.EditText
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowCompat
 import com.securelegion.utils.RestoreSeedSession
 import com.securelegion.utils.ThemedToast
 import org.web3j.crypto.MnemonicUtils
@@ -40,33 +37,6 @@ class RestoreAccountActivity : AppCompatActivity() {
 
         RestoreSeedSession.clear()
         RestoreSeedSession.clearLegacyDiskCopy(this)
-
-        // Enable edge-to-edge display
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-
-        // Handle window insets for proper keyboard behavior
-        val rootView = findViewById<View>(android.R.id.content)
-        ViewCompat.setOnApplyWindowInsetsListener(rootView) { view, windowInsets ->
-            val systemInsets = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                WindowInsetsCompat.Type.displayCutout()
-            )
-
-            // Get IME (keyboard) insets
-            val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
-            val imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
-
-            // Apply bottom inset to root ScrollView
-            // Use IME insets when keyboard is visible, otherwise use system insets
-            view.setPadding(
-                systemInsets.left,
-                systemInsets.top,
-                systemInsets.right,
-                if (imeVisible) imeInsets.bottom else systemInsets.bottom
-            )
-
-            windowInsets
-        }
 
         initializeViews()
         setupClickListeners()

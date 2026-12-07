@@ -43,6 +43,8 @@ import com.securelegion.database.entities.ReceivedId
 import com.securelegion.database.entities.SkippedMessageKey
 import com.securelegion.database.entities.UsedSignature
 import com.securelegion.database.entities.Wallet
+import com.securelegion.database.entities.DeviceRoster
+import com.securelegion.database.entities.AuthorizedDevice
 import com.securelegion.database.PendingPingStore
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
@@ -60,8 +62,8 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
  * Database file location: /data/data/com.securelegion/databases/secure_legion.db
  */
 @Database(
-    entities = [Contact::class, Message::class, MessageReaction::class, Wallet::class, ReceivedId::class, UsedSignature::class, Group::class, CrdtOpLog::class, CallHistory::class, CallQualityLog::class, PingInbox::class, ContactKeyChain::class, SkippedMessageKey::class, PendingFriendRequest::class, PendingPing::class, GroupPeer::class, PendingGroupDelivery::class, PendingGroupApplyAck::class, com.securelegion.database.entities.PendingProfilePhoto::class, com.securelegion.database.entities.VaultItem::class],
-    version = 57,
+    entities = [Contact::class, Message::class, MessageReaction::class, Wallet::class, ReceivedId::class, UsedSignature::class, Group::class, CrdtOpLog::class, CallHistory::class, CallQualityLog::class, PingInbox::class, ContactKeyChain::class, SkippedMessageKey::class, PendingFriendRequest::class, PendingPing::class, GroupPeer::class, PendingGroupDelivery::class, PendingGroupApplyAck::class, com.securelegion.database.entities.PendingProfilePhoto::class, com.securelegion.database.entities.VaultItem::class, DeviceRoster::class, AuthorizedDevice::class],
+    version = 70,
     exportSchema = false
 )
 abstract class SecureLegionDatabase : RoomDatabase() {
@@ -1230,6 +1232,275 @@ abstract class SecureLegionDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_57_58 = object : Migration(57, 58) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `device_rosters` (`accountEd` TEXT NOT NULL, `epoch` INTEGER NOT NULL, `issuedAtMs` INTEGER NOT NULL, `primaryDeviceId` TEXT NOT NULL, `signedRoster` BLOB NOT NULL, `acceptedAtMs` INTEGER NOT NULL, PRIMARY KEY(`accountEd`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `authorized_devices` (`deviceId` TEXT NOT NULL, `accountEd` TEXT NOT NULL, `displayName` TEXT NOT NULL, `syncOnion` TEXT NOT NULL, `deviceEd` BLOB NOT NULL, `deviceX` BLOB NOT NULL, `mlKemPublic` BLOB NOT NULL, `certificate` BLOB NOT NULL, `capabilities` INTEGER NOT NULL, `issuedAtMs` INTEGER NOT NULL, `expiresAtMs` INTEGER NOT NULL, `rosterEpoch` INTEGER NOT NULL, `isSelf` INTEGER NOT NULL, PRIMARY KEY(`deviceId`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_authorized_devices_accountEd` ON `authorized_devices` (`accountEd`)")
+            }
+        }
+
+        private val MIGRATION_58_59 = object : Migration(58, 59) {
+            override fun migrate(db: SupportSQLiteDatabase) = createDeviceSyncTables(db)
+        }
+
+        private val MIGRATION_59_60 = object : Migration(59, 60) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Migration 58→59 creates the latest protocol tables for fresh
+                // upgrades, while older 59 databases lack these two columns.
+                if (!hasColumn(db, "device_sync_outbox", "is_live"))
+                    db.execSQL("ALTER TABLE device_sync_outbox ADD COLUMN is_live " +
+                        "INTEGER NOT NULL DEFAULT 0")
+                if (!hasColumn(db, "device_sync_pending", "is_live"))
+                    db.execSQL("ALTER TABLE device_sync_pending ADD COLUMN is_live " +
+                        "INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_device_sync_outbox_live_due " +
+                    "ON device_sync_outbox(peer_device_id,is_live,next_try_at_ms)")
+            }
+        }
+
+        private fun hasColumn(db: SupportSQLiteDatabase, table: String,
+                              column: String): Boolean {
+            require(table in setOf("device_sync_outbox", "device_sync_pending", "messages") &&
+                column in setOf("is_live", "isDeviceSyncImported"))
+            return db.query("PRAGMA table_info($table)").use { cursor ->
+                val name = cursor.getColumnIndexOrThrow("name")
+                var found = false
+                while (cursor.moveToNext()) if (cursor.getString(name) == column) {
+                    found = true
+                    break
+                }
+                found
+            }
+        }
+
+        private val MIGRATION_60_61 = object : Migration(60, 61) {
+            override fun migrate(db: SupportSQLiteDatabase) = createDeviceLiveCaptureTables(db)
+        }
+
+        private val MIGRATION_61_62 = object : Migration(61, 62) {
+            override fun migrate(db: SupportSQLiteDatabase) = createDeviceLivePeerTables(db)
+        }
+
+        private val MIGRATION_62_63 = object : Migration(62, 63) {
+            override fun migrate(db: SupportSQLiteDatabase) = createDeviceContactCaptureTriggers(db)
+        }
+
+        private val MIGRATION_63_64 = object : Migration(63, 64) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                if (!hasColumn(db, "messages", "isDeviceSyncImported"))
+                    db.execSQL("ALTER TABLE messages ADD COLUMN isDeviceSyncImported " +
+                        "INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        private val MIGRATION_64_65 = object : Migration(64, 65) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS device_sync_contact_profiles " +
+                    "(contact_id INTEGER NOT NULL PRIMARY KEY, timestamp_ms INTEGER NOT NULL, " +
+                    "event_id TEXT NOT NULL)")
+            }
+        }
+
+        private val MIGRATION_65_66 = object : Migration(65, 66) {
+            override fun migrate(db: SupportSQLiteDatabase) = createDeviceContactPeerTables(db)
+        }
+
+        private val MIGRATION_66_67 = object : Migration(66, 67) {
+            override fun migrate(db: SupportSQLiteDatabase) = DelegatedGroupTables.create(db)
+        }
+
+        private val MIGRATION_67_68 = object : Migration(67, 68) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val exists = db.query("PRAGMA table_info(delegated_group_inbound_receipts)")
+                    .use { cursor ->
+                        val name = cursor.getColumnIndexOrThrow("name")
+                        var found = false
+                        while (cursor.moveToNext())
+                            if (cursor.getString(name) == "account_ack_sent_at_ms") found = true
+                        found
+                    }
+                if (!exists) db.execSQL("ALTER TABLE delegated_group_inbound_receipts " +
+                    "ADD COLUMN account_ack_sent_at_ms INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        private val MIGRATION_68_69 = object : Migration(68, 69) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Older senders erased the first bootstrap before its recipient ACK.
+                // Rotate those chains once; assigned packets stay exact until settled.
+                db.execSQL("UPDATE device_transport_sessions SET state='retiring' " +
+                    "WHERE direction='tx' AND state='ready' AND counter>0 " +
+                    "AND initial_cipher IS NULL")
+            }
+        }
+
+        private val MIGRATION_69_70 = object : Migration(69, 70) {
+            override fun migrate(db: SupportSQLiteDatabase) = DeviceChatDeliveryStore.createTables(db)
+        }
+
+        /** Room owns the roster entities; these bounded protocol queues are managed by SQL. */
+        private fun createDeviceSyncTables(db: SupportSQLiteDatabase) {
+            val statements = arrayOf(
+                "CREATE TABLE IF NOT EXISTS device_roster_notifications (account_ed TEXT NOT NULL, peer_device_id TEXT NOT NULL, onion TEXT NOT NULL, signing_key BLOB NOT NULL, roster_hash BLOB NOT NULL, next_try_at_ms INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account_ed,peer_device_id))",
+                "CREATE TABLE IF NOT EXISTS device_roster_contact_bootstrap (owner_account TEXT NOT NULL,contact_account TEXT NOT NULL,onion TEXT NOT NULL,roster_hash BLOB NOT NULL,next_try_at_ms INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,acked INTEGER NOT NULL DEFAULT 0,ack_peer_device_id TEXT,PRIMARY KEY(owner_account,contact_account))",
+                "CREATE TABLE IF NOT EXISTS enrollment_grant_outbox (transcript_id TEXT NOT NULL PRIMARY KEY, account_ed TEXT NOT NULL, candidate_device_id TEXT NOT NULL, wire_frame BLOB NOT NULL, expires_at_ms INTEGER NOT NULL, created_at_ms INTEGER NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS device_transport_epochs (account_ed TEXT NOT NULL, peer_device_id TEXT NOT NULL, local_device_id TEXT NOT NULL, direction TEXT NOT NULL, next_generation INTEGER NOT NULL DEFAULT 2, retired_through INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account_ed,peer_device_id,local_device_id,direction))",
+                "CREATE TABLE IF NOT EXISTS device_transport_sessions (account_ed TEXT NOT NULL, peer_device_id TEXT NOT NULL, local_device_id TEXT NOT NULL, session_id BLOB NOT NULL, direction TEXT NOT NULL, state TEXT NOT NULL, generation INTEGER NOT NULL, counter INTEGER NOT NULL DEFAULT 0, chain_key BLOB, initial_cipher BLOB, prekey_wire BLOB NOT NULL, prekey_x BLOB, prekey_kem BLOB, request_hash BLOB, created_at_ms INTEGER NOT NULL, PRIMARY KEY(account_ed,peer_device_id,local_device_id,session_id,direction))",
+                "CREATE TABLE IF NOT EXISTS device_transport_jobs (account_ed TEXT NOT NULL, peer_device_id TEXT NOT NULL, local_device_id TEXT NOT NULL, job_id BLOB NOT NULL, logical_id TEXT NOT NULL, session_id BLOB NOT NULL, plaintext BLOB, wire BLOB, wire_hash BLOB, counter INTEGER, attempts INTEGER NOT NULL DEFAULT 0, next_try_at_ms INTEGER NOT NULL DEFAULT 0, created_at_ms INTEGER NOT NULL, PRIMARY KEY(account_ed,peer_device_id,local_device_id,job_id))",
+                "CREATE INDEX IF NOT EXISTS idx_device_transport_jobs_due ON device_transport_jobs(next_try_at_ms,created_at_ms)",
+                "CREATE TABLE IF NOT EXISTS device_transport_receipts (account_ed TEXT NOT NULL, peer_device_id TEXT NOT NULL, local_device_id TEXT NOT NULL, session_id BLOB NOT NULL, counter INTEGER NOT NULL, job_id BLOB NOT NULL, wire_hash BLOB NOT NULL, ack_wire BLOB NOT NULL, committed_at_ms INTEGER NOT NULL, PRIMARY KEY(account_ed,peer_device_id,local_device_id,job_id))",
+                "CREATE TABLE IF NOT EXISTS device_transport_skipped_keys (account_ed TEXT NOT NULL, peer_device_id TEXT NOT NULL, local_device_id TEXT NOT NULL, session_id BLOB NOT NULL, counter INTEGER NOT NULL, message_key BLOB NOT NULL, PRIMARY KEY(account_ed,peer_device_id,local_device_id,session_id,counter))",
+                "CREATE TABLE IF NOT EXISTS device_sync_cursors (peer_device_id TEXT NOT NULL, topic TEXT NOT NULL, pushed_seq INTEGER NOT NULL DEFAULT 0, received_seq INTEGER NOT NULL DEFAULT 0, updated_at_ms INTEGER NOT NULL, PRIMARY KEY(peer_device_id,topic))",
+                "CREATE TABLE IF NOT EXISTS device_sync_versions (peer_device_id TEXT NOT NULL, topic TEXT NOT NULL, object_id TEXT NOT NULL, event_time_ms INTEGER NOT NULL, digest BLOB NOT NULL, PRIMARY KEY(peer_device_id,topic,object_id))",
+                "CREATE TABLE IF NOT EXISTS device_sync_pending (id INTEGER PRIMARY KEY AUTOINCREMENT, peer_device_id TEXT NOT NULL, topic TEXT NOT NULL, object_id TEXT NOT NULL, sequence INTEGER NOT NULL, event_time_ms INTEGER NOT NULL, delta_json BLOB NOT NULL, reason TEXT NOT NULL, created_at_ms INTEGER NOT NULL, event_id TEXT, digest BLOB, is_live INTEGER NOT NULL DEFAULT 0, UNIQUE(peer_device_id,topic,object_id,event_time_ms))",
+                "CREATE TABLE IF NOT EXISTS device_sync_chunks (peer_device_id TEXT NOT NULL, topic TEXT NOT NULL, chunk_id TEXT NOT NULL, part_index INTEGER NOT NULL, part_total INTEGER NOT NULL, sequence INTEGER NOT NULL, event_time_ms INTEGER NOT NULL, event_digest BLOB NOT NULL, chunk_bytes BLOB NOT NULL, created_at_ms INTEGER NOT NULL, object_id TEXT NOT NULL, event_id TEXT NOT NULL, PRIMARY KEY(peer_device_id,topic,chunk_id,part_index))",
+                "CREATE TABLE IF NOT EXISTS device_sync_local_events (topic TEXT NOT NULL, object_id TEXT NOT NULL, event_time_ms INTEGER NOT NULL, digest BLOB NOT NULL, sequence INTEGER NOT NULL, delta_json BLOB NOT NULL, PRIMARY KEY(topic,object_id))",
+                "CREATE TABLE IF NOT EXISTS device_sync_outbox (peer_device_id TEXT NOT NULL, topic TEXT NOT NULL, object_id TEXT NOT NULL, event_id TEXT NOT NULL, event_time_ms INTEGER NOT NULL, digest BLOB NOT NULL, sequence INTEGER NOT NULL, delta_json BLOB NOT NULL, transport TEXT NOT NULL, next_try_at_ms INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, created_at_ms INTEGER NOT NULL, is_live INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(peer_device_id,topic,object_id))",
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_device_sync_outbox_event ON device_sync_outbox(peer_device_id,event_id)",
+                "CREATE INDEX IF NOT EXISTS idx_device_sync_outbox_due ON device_sync_outbox(peer_device_id,next_try_at_ms)",
+                "CREATE INDEX IF NOT EXISTS idx_device_sync_outbox_live_due ON device_sync_outbox(peer_device_id,is_live,next_try_at_ms)",
+                "CREATE TABLE IF NOT EXISTS device_sync_acks (peer_device_id TEXT NOT NULL, topic TEXT NOT NULL, object_id TEXT NOT NULL, event_id TEXT NOT NULL, event_time_ms INTEGER NOT NULL, digest BLOB NOT NULL, acknowledged_at_ms INTEGER NOT NULL, PRIMARY KEY(peer_device_id,topic,object_id))",
+                "CREATE TABLE IF NOT EXISTS device_transport_skips (peer_device_id TEXT NOT NULL, event_id TEXT NOT NULL, next_try_at_ms INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(peer_device_id,event_id))",
+                "CREATE TABLE IF NOT EXISTS device_sync_settings (object_id TEXT NOT NULL PRIMARY KEY, delta_json BLOB NOT NULL, updated_at_ms INTEGER NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS device_sync_chat_controls (message_id TEXT NOT NULL, kind INTEGER NOT NULL, event_time_ms INTEGER NOT NULL, event_id TEXT NOT NULL, PRIMARY KEY(message_id,kind))",
+                "CREATE TABLE IF NOT EXISTS device_sync_deletions (topic TEXT NOT NULL, object_id TEXT NOT NULL, event_time_ms INTEGER NOT NULL, PRIMARY KEY(topic,object_id))"
+            )
+            statements.forEach(db::execSQL)
+            createDeviceLiveCaptureTables(db)
+            createDeviceLivePeerTables(db)
+            createDeviceContactCaptureTriggers(db)
+            db.execSQL("CREATE TABLE IF NOT EXISTS device_sync_contact_profiles " +
+                "(contact_id INTEGER NOT NULL PRIMARY KEY, timestamp_ms INTEGER NOT NULL, " +
+                "event_id TEXT NOT NULL)")
+            createDeviceContactPeerTables(db)
+            DelegatedGroupTables.create(db)
+        }
+
+        private fun createDeviceContactPeerTables(db: SupportSQLiteDatabase) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS device_sync_contact_peers " +
+                "(peer_device_id TEXT NOT NULL PRIMARY KEY, seed_snapshot_seq INTEGER NOT NULL, " +
+                "seed_after_id INTEGER NOT NULL DEFAULT 0, " +
+                "seed_after_deletion TEXT NOT NULL DEFAULT '', " +
+                "discovered_seq INTEGER NOT NULL, " +
+                "created_at_ms INTEGER NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS device_sync_contact_work " +
+                "(peer_device_id TEXT NOT NULL, source_seq INTEGER NOT NULL, " +
+                "object_id TEXT NOT NULL, kind TEXT NOT NULL, next_try_at_ms INTEGER NOT NULL " +
+                "DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, " +
+                "PRIMARY KEY(peer_device_id,source_seq))")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_device_sync_contact_work_due " +
+                "ON device_sync_contact_work(peer_device_id,next_try_at_ms,source_seq)")
+            val guard = "(SELECT depth FROM device_sync_import_guard WHERE id=1)=0"
+            val now = "CAST(strftime('%s','now') AS INTEGER)*1000"
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS device_sync_capture_contact_tombstone " +
+                "AFTER DELETE ON contacts WHEN $guard AND length(OLD.publicKeyBase64)=44 BEGIN " +
+                "INSERT INTO device_sync_deletions(topic,object_id,event_time_ms) " +
+                "VALUES ('contacts',OLD.publicKeyBase64,$now) " +
+                "ON CONFLICT(topic,object_id) DO UPDATE SET " +
+                "event_time_ms=MAX(event_time_ms,excluded.event_time_ms); END")
+            db.execSQL("INSERT OR IGNORE INTO device_sync_deletions " +
+                "(topic,object_id,event_time_ms) " +
+                "SELECT 'contacts',c.object_id,c.changed_at_ms " +
+                "FROM device_sync_source_changes c WHERE c.topic='contacts' " +
+                "AND c.kind='delete' AND c.seq=(SELECT MAX(x.seq) FROM " +
+                "device_sync_source_changes x WHERE x.topic='contacts' " +
+                "AND x.object_id=c.object_id)")
+        }
+
+        private fun createDeviceContactCaptureTriggers(db: SupportSQLiteDatabase) {
+            val guard = "(SELECT depth FROM device_sync_import_guard WHERE id=1)=0"
+            val now = "CAST(strftime('%s','now') AS INTEGER)*1000"
+            val fields = listOf("displayName", "publicKeyBase64", "x25519PublicKeyBase64",
+                "kyberPublicKeyBase64", "friendRequestOnion", "messagingOnion",
+                "voiceOnion", "profilePictureBase64", "friendshipStatus", "isBlocked")
+            val changed = fields.joinToString(" OR ") { "OLD.$it IS NOT NEW.$it" }
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS device_sync_capture_contact_insert " +
+                "AFTER INSERT ON contacts WHEN $guard AND length(NEW.publicKeyBase64)=44 BEGIN " +
+                "INSERT INTO device_sync_source_changes(topic,object_id,kind,changed_at_ms) " +
+                "VALUES ('contacts',NEW.publicKeyBase64,'upsert',$now); END")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS device_sync_capture_contact_update " +
+                "AFTER UPDATE ON contacts WHEN $guard AND length(NEW.publicKeyBase64)=44 " +
+                "AND ($changed) BEGIN " +
+                "INSERT INTO device_sync_source_changes(topic,object_id,kind,changed_at_ms) " +
+                "VALUES ('contacts',NEW.publicKeyBase64,'upsert',$now); END")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS device_sync_capture_contact_delete " +
+                "AFTER DELETE ON contacts WHEN $guard AND length(OLD.publicKeyBase64)=44 BEGIN " +
+                "INSERT INTO device_sync_source_changes(topic,object_id,kind,changed_at_ms) " +
+                "VALUES ('contacts',OLD.publicKeyBase64,'delete',$now); END")
+        }
+
+        private fun createDeviceLivePeerTables(db: SupportSQLiteDatabase) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS device_sync_live_peers " +
+                "(peer_device_id TEXT NOT NULL PRIMARY KEY, seed_snapshot_seq INTEGER NOT NULL, " +
+                "discovered_seq INTEGER NOT NULL, created_at_ms INTEGER NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS device_sync_live_seed " +
+                "(peer_device_id TEXT NOT NULL, message_id TEXT NOT NULL, ordinal INTEGER NOT NULL, " +
+                "PRIMARY KEY(peer_device_id,message_id))")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_device_sync_live_seed_ordinal " +
+                "ON device_sync_live_seed(peer_device_id,ordinal)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS device_sync_live_work " +
+                "(peer_device_id TEXT NOT NULL, source_seq INTEGER NOT NULL, topic TEXT NOT NULL, " +
+                "object_id TEXT NOT NULL, kind TEXT NOT NULL, next_try_at_ms INTEGER NOT NULL DEFAULT 0, " +
+                "attempts INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(peer_device_id,source_seq))")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_device_sync_live_work_due " +
+                "ON device_sync_live_work(peer_device_id,next_try_at_ms,source_seq)")
+        }
+
+        /** Triggers run in the message write transaction, including Room DAO writes. */
+        private fun createDeviceLiveCaptureTables(db: SupportSQLiteDatabase) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS device_sync_import_guard " +
+                "(id INTEGER NOT NULL PRIMARY KEY CHECK(id=1), depth INTEGER NOT NULL DEFAULT 0 CHECK(depth>=0))")
+            db.execSQL("INSERT OR IGNORE INTO device_sync_import_guard(id,depth) VALUES (1,0)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS device_sync_source_changes " +
+                "(seq INTEGER PRIMARY KEY AUTOINCREMENT, topic TEXT NOT NULL, object_id TEXT NOT NULL, " +
+                "kind TEXT NOT NULL, changed_at_ms INTEGER NOT NULL)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_device_sync_source_changes_seq " +
+                "ON device_sync_source_changes(seq,topic)")
+            val guard = "(SELECT depth FROM device_sync_import_guard WHERE id=1)=0"
+            val now = "CAST(strftime('%s','now') AS INTEGER)*1000"
+            val bodyChanged = listOf("encryptedContent", "signatureBase64", "nonceBase64",
+                "messageType", "voiceDuration", "voiceFilePath", "attachmentType", "attachmentData",
+                "isEdited", "replyToMessageId", "selfDestructTtl", "selfDestructAt",
+                "requiresReadReceipt").joinToString(" OR ") { "OLD.$it IS NOT NEW.$it" }
+            val receiptChanged = listOf("status", "isRead", "pingDelivered", "messageDelivered")
+                .joinToString(" OR ") { "OLD.$it IS NOT NEW.$it" }
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS device_sync_capture_message_insert " +
+                "AFTER INSERT ON messages WHEN $guard BEGIN " +
+                "INSERT INTO device_sync_source_changes(topic,object_id,kind,changed_at_ms) " +
+                "VALUES ('messages',NEW.messageId,'body',$now); END")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS device_sync_capture_message_body " +
+                "AFTER UPDATE ON messages WHEN $guard AND ($bodyChanged) BEGIN " +
+                "INSERT INTO device_sync_source_changes(topic,object_id,kind,changed_at_ms) " +
+                "VALUES ('messages',NEW.messageId,'body',$now); END")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS device_sync_capture_message_receipt " +
+                "AFTER UPDATE ON messages WHEN $guard AND ($receiptChanged) BEGIN " +
+                "INSERT INTO device_sync_source_changes(topic,object_id,kind,changed_at_ms) " +
+                "VALUES ('receipts',NEW.messageId,'receipt',$now); END")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS device_sync_capture_message_delete " +
+                "AFTER DELETE ON messages WHEN $guard BEGIN " +
+                "INSERT INTO device_sync_source_changes(topic,object_id,kind,changed_at_ms) " +
+                "VALUES ('messages',OLD.messageId,'delete',$now); END")
+            createDeviceReactionCaptureTriggers(db)
+        }
+
+        private fun createDeviceReactionCaptureTriggers(db: SupportSQLiteDatabase) {
+            val guard = "(SELECT depth FROM device_sync_import_guard WHERE id=1)=0"
+            val now = "CAST(strftime('%s','now') AS INTEGER)*1000"
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS device_sync_capture_reaction_insert " +
+                "AFTER INSERT ON message_reactions WHEN $guard BEGIN " +
+                "INSERT INTO device_sync_source_changes(topic,object_id,kind,changed_at_ms) " +
+                "VALUES ('messages',NEW.targetMessageId,'body',$now); END")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS device_sync_capture_reaction_update " +
+                "AFTER UPDATE ON message_reactions WHEN $guard BEGIN " +
+                "INSERT INTO device_sync_source_changes(topic,object_id,kind,changed_at_ms) " +
+                "VALUES ('messages',NEW.targetMessageId,'body',$now); END")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS device_sync_capture_reaction_delete " +
+                "AFTER DELETE ON message_reactions WHEN $guard BEGIN " +
+                "INSERT INTO device_sync_source_changes(topic,object_id,kind,changed_at_ms) " +
+                "VALUES ('messages',OLD.targetMessageId,'body',$now); END")
+        }
+
         /**
          * All migrations in a single array for DRY registration + validation.
          * RULE: When adding a new migration, append it here AND bump the @Database version.
@@ -1249,7 +1520,10 @@ abstract class SecureLegionDatabase : RoomDatabase() {
             MIGRATION_45_46, MIGRATION_46_47, MIGRATION_47_48,
             MIGRATION_48_49, MIGRATION_49_50,
             MIGRATION_50_51, MIGRATION_51_52, MIGRATION_52_53, MIGRATION_53_54,
-            MIGRATION_54_55, MIGRATION_55_56, MIGRATION_56_57
+            MIGRATION_54_55, MIGRATION_55_56, MIGRATION_56_57, MIGRATION_57_58, MIGRATION_58_59,
+            MIGRATION_59_60, MIGRATION_60_61, MIGRATION_61_62, MIGRATION_62_63,
+            MIGRATION_63_64, MIGRATION_64_65, MIGRATION_65_66, MIGRATION_66_67,
+            MIGRATION_67_68, MIGRATION_68_69, MIGRATION_69_70
         )
 
         /**
@@ -1346,10 +1620,12 @@ abstract class SecureLegionDatabase : RoomDatabase() {
                     DATABASE_NAME
                 )
                     .openHelperFactory(factory)
-                    .addMigrations(*ALL_MIGRATIONS.also { validateMigrationChain(it, 57) })
+                    .addMigrations(*ALL_MIGRATIONS.also { validateMigrationChain(it, 70) })
                     .addCallback(object : RoomDatabase.Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)
+                            createDeviceSyncTables(db)
+                            DeviceChatDeliveryStore.createTables(db)
                             Log.i(TAG, "Database created")
 
                         try {
@@ -1383,27 +1659,9 @@ abstract class SecureLegionDatabase : RoomDatabase() {
 
                     override fun onOpen(db: SupportSQLiteDatabase) {
                         super.onOpen(db)
+                        createDeviceReactionCaptureTriggers(db)
 
-                        // Emergency CursorWindow protection: nuke oversized inline blobs.
-                        // Break-glass recovery for legacy rows with multi-MB base64 data.
-                        // Primary defense is LITE_COLS in MessageDao (CASE/NULL AS in queries).
-                        // New images are stored as files (not inline base64), so this only
-                        // fires for legacy data from before the file-based storage fix.
-                        // Threshold 1.8MB: matches LITE_COLS CASE threshold.
-                        try {
-                            db.execSQL("""
-                                UPDATE messages SET attachmentData = NULL
-                                WHERE attachmentData IS NOT NULL AND length(attachmentData) > 1800000
-                            """.trimIndent())
-                            db.execSQL("""
-                                UPDATE messages SET encryptedPayload = NULL
-                                WHERE encryptedPayload IS NOT NULL AND length(encryptedPayload) > 1800000
-                            """.trimIndent())
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Failed to clean oversized blobs", e)
-                        }
-
-                        Log.i(TAG, "Database opened (blob cleanup applied)")
+                        Log.i(TAG, "Database opened")
                     }
                 })
                 .build()
@@ -1461,6 +1719,8 @@ abstract class SecureLegionDatabase : RoomDatabase() {
                         .addCallback(object : RoomDatabase.Callback() {
                             override fun onCreate(db: SupportSQLiteDatabase) {
                                 super.onCreate(db)
+                                createDeviceSyncTables(db)
+                                DeviceChatDeliveryStore.createTables(db)
                                 Log.i(TAG, "Database created after recovery")
                             }
                         })

@@ -1,0 +1,5 @@
+<resources>
+    <dimen name="lock_logo_size">140dp</dimen>
+    <dimen name="welcome_gap">40dp</dimen>
+    <dimen name="welcome_logo_size">180dp</dimen>
+</resources>

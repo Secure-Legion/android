@@ -1,0 +1,14 @@
+Android combined device-sync + Arti 0.48 native release artifacts
+NDK r27c, Android API 26, Cargo --release --locked --offline
+Built on feature/android-full-sync-arti-apk; full sync is not enabled yet.
+
+arm64-v8a/libsecurelegion.so  F20A140C6AAFD0A85AE1C02A1355B9166310E4FCC481411B36A5C815876E268D
+armeabi-v7a/libsecurelegion.so 39276B5D3E08D065137911653CF039F83B23B0A230819CF27BE4BCC2D82ACEE0
+x86_64/libsecurelegion.so    F3ADB985DCD50EEDC4DFC678FD78EF2F2B3E50A1E1FE664B09F1B9B03E849B0C
+
+app-googleplaydemo-debug.apk  4CE87CEEF1BA8C0F6CBB3BCA375F1E01790F81FE59B42AC8F2B9CFAD80266B05
+
+Pixel 9a Android 17: JNI history/Noise smoke test and Arti bootstrap/shutdown
+both passed in the separately installed Google Play demo package.
+The APK is a compile/package artifact. Authenticated sync dispatch, linked
+messaging, and Nearby history transfer are not end-to-end enabled yet.

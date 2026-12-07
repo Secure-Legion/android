@@ -62,6 +62,34 @@ object RustBridge {
 
     // ==================== CRYPTOGRAPHY ====================
 
+    /** Bounded portable device authorization API. The account seed is required only for issuance. */
+    external fun deviceAuthorization(request: ByteArray, accountSeed: ByteArray?): ByteArray
+
+    /** Opaque memory-only Noise engine. Host code must recheck roster authority on every use. */
+    external fun syncFsNew(account: ByteArray, deviceEdSeed: ByteArray, deviceXSecret: ByteArray): Long
+    external fun syncFsCall(handle: Long, request: ByteArray): ByteArray
+    external fun syncFsFree(handle: Long)
+
+    /** Isolated installation onion; route only A3-A5 and B6-B7 here. */
+    external fun createDeviceOnionService(serviceSeed: ByteArray): String
+    external fun startDeviceOnionListener(): Boolean
+    external fun pollDeviceOnionFrame(): ByteArray?
+    external fun pollDeviceChatFrame(): ByteArray?
+    external fun replyDeviceChatFrame(handle: Long, reply: ByteArray): Boolean
+    external fun sendDeviceChatFrame(onion: String, wire: ByteArray, signature: ByteArray): ByteArray?
+    external fun stopDeviceOnionListener()
+    /** A bounded socket write only; application-level A5/settlement remains required. */
+    external fun sendDeviceOnionFrame(onion: String, wire: ByteArray): Boolean
+    external fun sendContactRosterFrame(onion: String, wire: ByteArray): Boolean
+    external fun pollContactRosterFrame(): ByteArray?
+
+    /** digest[32] || event_id[32] || canonical JSON delta, with topic bounds. */
+    external fun deviceHistoryIdentity(deltaJson: ByteArray, topic: String, objectId: String,
+                                       eventTsMs: Long): ByteArray
+
+    /** Checks each signed CRDT envelope's real type before own-device group-link relay. */
+    external fun validateDeviceGroupLinkOps(packedOps: ByteArray): Boolean
+
     /**
      * Encrypt a message using XChaCha20-Poly1305 with X25519 ECDH
      * Uses proper ECDH to derive shared secret for encryption
@@ -85,9 +113,9 @@ object RustBridge {
 
     /**
      * Generate a new Ed25519 keypair
-     * @return Keypair as ByteArray (first 32 bytes = private key, next 32 bytes = public key)
+     * @return Two arrays: public key, then private key (32 bytes each).
      */
-    external fun generateKeypair(): ByteArray
+    external fun generateKeypair(): Array<Any>
 
     /**
      * Sign data with Ed25519 private key
@@ -801,6 +829,21 @@ object RustBridge {
      * @return 1 if circuits established, 0 if no circuits
      */
     external fun getCircuitEstablished(): Int
+
+    private external fun getArtiBridgeMode(): Int
+
+    /** Effective guard configuration of the current native client, if it can be read. */
+    fun activeArtiBridgesEnabled(): Boolean? = try {
+        when (getArtiBridgeMode()) {
+            0 -> false
+            1 -> true
+            else -> null
+        }
+    } catch (_: UnsatisfiedLinkError) {
+        null
+    } catch (_: RuntimeException) {
+        null
+    }
 
     /**
      * Get a JSON snapshot of the current outbound Tor circuit for the Tor Health screen.

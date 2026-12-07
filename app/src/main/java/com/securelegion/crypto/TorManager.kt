@@ -592,7 +592,7 @@ class TorManager(private val context: Context) {
 
     /**
      * Reset Tor initialization state to force re-initialization
-     * Used when bridge configuration changes
+     * Called when the service tears down the current client.
      */
     fun resetInitializationState() {
         synchronized(this) {

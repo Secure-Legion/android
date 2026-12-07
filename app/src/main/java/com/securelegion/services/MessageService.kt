@@ -10,6 +10,10 @@ import com.securelegion.crypto.KeyManager
 import com.securelegion.crypto.NLx402Manager
 import com.securelegion.crypto.RustBridge
 import com.securelegion.database.SecureLegionDatabase
+import com.securelegion.database.DeviceRosterStore
+import com.securelegion.database.DeviceChatOutboundStore
+import com.securelegion.database.DeviceLegacyTextRelay
+import com.securelegion.sync.DeviceSyncMediaFiles
 import com.securelegion.database.entities.Contact
 import com.securelegion.database.entities.Message
 import com.securelegion.models.AckState
@@ -175,9 +179,11 @@ class MessageService(private val context: Context) {
                 return blobTarget
             }
             if (blobTarget != null) {
-                val rows = database.messageDao().getBlobLookupRows(contactId)
+                val dao = database.messageDao()
+                dao.getMessageByCorrelationId(blobTarget)?.let { if (it.contactId == contactId) return it.messageId }
+                val rows = dao.getBlobLookupRows(contactId)
                 val mapped = rows.firstOrNull { row ->
-                    val computedBlob = row.encryptedPayload?.let { computeBlobMessageIdFromEncryptedPayload(it) }
+                    val computedBlob = dao.getEncryptedPayload(row.id)?.let { computeBlobMessageIdFromEncryptedPayload(it) }
                     computedBlob == blobTarget
                 }?.messageId
                 if (!mapped.isNullOrBlank()) return mapped
@@ -637,14 +643,18 @@ class MessageService(private val context: Context) {
             withContactImmediateDeliveryLock(savedMessage.contactId) {
                 if (isFastMode) {
                     Log.i(TAG, "[FAST_MODE] Sending directly: ${savedMessage.messageId}")
-                    val fastSucceeded = applyFastSendResult(
-                        database = database,
-                        savedMessage = savedMessage,
-                        contact = contact,
-                        encryptedBytes = encryptedBytes,
-                        wireType = 0x03.toByte(),
-                        label = "FAST_MODE text"
-                    )
+                    if (!blobSendInFlight.add(savedMessage.id))
+                        return@withContactImmediateDeliveryLock
+                    val fastSucceeded = try {
+                        applyFastSendResult(
+                            database = database,
+                            savedMessage = savedMessage,
+                            contact = contact,
+                            encryptedBytes = encryptedBytes,
+                            wireType = 0x03.toByte(),
+                            label = "FAST_MODE text"
+                        )
+                    } finally { blobSendInFlight.remove(savedMessage.id) }
                     if (!fastSucceeded) {
                         sendFallbackPingAfterFastFailure(savedMessage, "FAST_MODE text")
                     }
@@ -1032,6 +1042,32 @@ class MessageService(private val context: Context) {
 
             Log.d(TAG, "Sending voice to: ${contact.displayName} (${contact.messagingOnion})")
 
+            val voiceAccount = runCatching {
+                Base64.decode(contact.publicKeyBase64, Base64.NO_WRAP)
+            }.getOrNull()
+            val voiceRoster = DeviceRosterStore(database)
+            if (voiceAccount?.size == 32 &&
+                voiceRoster.fetchSignedRoster(voiceAccount) != null) {
+                require(durationSeconds in 1..600 && audioBytes.isNotEmpty() &&
+                    audioBytes.size <= 5 * 1024 * 1024)
+                val body = ByteArray(4 + audioBytes.size)
+                for (i in 0..3) body[i] =
+                    (durationSeconds ushr ((3 - i) * 8)).toByte()
+                audioBytes.copyInto(body, 4)
+                try {
+                    val logical = DeviceSyncMediaFiles(context, keyManager)
+                        .queueOutgoing("VOICE", audioBytes.copyOf()) { path ->
+                            DeviceChatOutboundStore(context, database, voiceRoster, keyManager)
+                                .queueApplication(contact, "", body, 0x01, selfDestructDurationMs,
+                                    false, mediaPath = path, voiceDuration = durationSeconds)
+                        }
+                    val saved = database.messageDao().getMessageByMessageId(logical)
+                        ?: throw IllegalStateException("Committed C0 voice unavailable")
+                    runCatching { onMessageSaved?.invoke(saved) }
+                    return@withContext Result.success(saved)
+                } finally { body.fill(0) }
+            }
+
             // Get our keypair for signing (needed for messageId determinism)
             val ourPublicKey = keyManager.getSigningPublicKey()
             val ourPrivateKey = keyManager.getSigningKeyBytes()
@@ -1231,6 +1267,28 @@ class MessageService(private val context: Context) {
                 ?: return@withContext Result.failure(Exception("Contact not found"))
 
             Log.d(TAG, "Sending image to: ${contact.displayName} (${contact.messagingOnion})")
+
+            val imageAccount = runCatching {
+                Base64.decode(contact.publicKeyBase64, Base64.NO_WRAP)
+            }.getOrNull()
+            val imageRoster = DeviceRosterStore(database)
+            if (imageAccount?.size == 32 &&
+                imageRoster.fetchSignedRoster(imageAccount) != null) {
+                val body = Base64.decode(imageBase64, Base64.NO_WRAP)
+                try {
+                    require(body.size in 1..4 * 1024 * 1024)
+                    val logical = DeviceSyncMediaFiles(context, keyManager)
+                        .queueOutgoing("IMAGE", body.copyOf()) { path ->
+                            DeviceChatOutboundStore(context, database, imageRoster, keyManager)
+                                .queueApplication(contact, "", body, 0x02, selfDestructDurationMs,
+                                    false, mediaPath = path)
+                        }
+                    val saved = database.messageDao().getMessageByMessageId(logical)
+                        ?: throw IllegalStateException("Committed C0 image unavailable")
+                    runCatching { onMessageSaved?.invoke(saved) }
+                    return@withContext Result.success(saved)
+                } finally { body.fill(0) }
+            }
 
             // Get our keypair for signing (needed for messageId determinism)
             val ourPublicKey = keyManager.getSigningPublicKey()
@@ -2186,7 +2244,16 @@ class MessageService(private val context: Context) {
         enableReadReceipt: Boolean = true,
         correlationId: String? = null, // For stress test tracing
         onMessageSaved: ((Message) -> Unit)? = null
-    ): Result<Message> = withContactSendChainLock(contactId) { withContext(Dispatchers.IO) {
+    ): Result<Message> = sendTextInternal(contactId, plaintext, replyToMessageId, isEditMessage,
+        selfDestructDurationMs, enableReadReceipt, correlationId, null, onMessageSaved)
+
+    internal suspend fun sendRelayedText(contactId: Long, text: String, intent: DeviceLegacyTextRelay.Intent) =
+        sendTextInternal(contactId, text, null, false, null, true, null, intent, null)
+
+    private suspend fun sendTextInternal(contactId: Long, plaintext: String, replyToMessageId: String?,
+        isEditMessage: Boolean, selfDestructDurationMs: Long?, enableReadReceipt: Boolean, correlationId: String?,
+        relay: DeviceLegacyTextRelay.Intent?, onMessageSaved: ((Message) -> Unit)?): Result<Message> =
+        withContactSendChainLock(contactId) { withContext(Dispatchers.IO) {
         try {
             Log.d(TAG, "Sending message to contact ID: $contactId")
 
@@ -2200,6 +2267,36 @@ class MessageService(private val context: Context) {
 
             Log.d(TAG, "Sending to: ${contact.displayName} (${contact.messagingOnion})")
 
+            val contactAccount = runCatching {
+                Base64.decode(contact.publicKeyBase64, Base64.NO_WRAP)
+            }.getOrNull()
+            val roster = DeviceRosterStore(database)
+            if (contactAccount?.size == 32 &&
+                roster.fetchSignedRoster(contactAccount) != null) {
+                require(relay == null) { "Contact now uses independently authorized devices" }
+                require(!isEditMessage) { "C0 edit control is not available" }
+                val original = replyToMessageId?.let {
+                    database.messageDao().getMessageByMessageId(it)
+                }
+                val body = if (replyToMessageId == null) plaintext.toByteArray(Charsets.UTF_8)
+                    else JSONObject().put("text", plaintext)
+                        .put("reply_to_message_id", replyToMessageId)
+                        .put("reply_to_text", original?.let {
+                            runCatching { keyManager.decryptMessageContent(it.encryptedContent) }
+                                .getOrNull()?.take(1_024)
+                        } ?: "")
+                        .put("reply_to_self", original?.isSentByMe == true)
+                        .toString().toByteArray(Charsets.UTF_8)
+                val logical = DeviceChatOutboundStore(context, database, roster, keyManager)
+                    .queueApplication(contact, plaintext, body,
+                        if (replyToMessageId == null) 0x00 else 0x11,
+                        selfDestructDurationMs, enableReadReceipt, replyToMessageId)
+                val saved = database.messageDao().getMessageByMessageId(logical)
+                    ?: throw IllegalStateException("Committed C0 message unavailable")
+                runCatching { onMessageSaved?.invoke(saved) }
+                return@withContext Result.success(saved)
+            }
+
             // Get our keypair for signing (needed for messageId determinism)
             val ourPublicKey = keyManager.getSigningPublicKey()
             val ourPrivateKey = keyManager.getSigningKeyBytes()
@@ -2208,7 +2305,7 @@ class MessageService(private val context: Context) {
             // PHASE 1.1: STABLE IDENTITY
             // Generate message nonce ONCE (never regenerated on retry)
             // This nonce is stored in DB and reused for all retries/resends
-            val messageNonce = generateMessageNonce()
+            val messageNonce = relay?.nonce ?: generateMessageNonce()
 
             // Generate STABLE messageId using deterministic hash
             // Formula: SHA-256(v1 || conversationId || senderEd25519 || recipientEd25519 || plaintextHash || messageNonce)
@@ -2219,6 +2316,8 @@ class MessageService(private val context: Context) {
                 recipientEd25519Base64 = contact.publicKeyBase64,
                 messageNonce = messageNonce
             )
+            if (relay != null) require(relay.owner == ourPublicKeyBase64 && relay.target == contact.publicKeyBase64 &&
+                relay.id == messageId && !contact.isBlocked && contact.friendshipStatus == "CONFIRMED")
             Log.d(TAG, "Generated deterministic messageId: $messageId (from nonce: $messageNonce)")
 
             // Get key chain for this contact (for progressive ephemeral key evolution)
@@ -2322,7 +2421,7 @@ class MessageService(private val context: Context) {
             // Self-destruct: store as PENDING TTL (start-on-read), not absolute timestamp.
             // iOS parity — timer starts when user opens chat (activatePendingTtls), not when sent.
             // This ensures the sender also sees the timer and their copy disappears in sync.
-            val currentTime = System.currentTimeMillis()
+            val currentTime = relay?.created ?: System.currentTimeMillis()
             val selfDestructTtlSeconds: Double? = selfDestructDurationMs?.let { it / 1000.0 }
             val selfDestructAt: Long? = null // will be set by activatePendingTtls on next chat load
 
@@ -2383,13 +2482,17 @@ class MessageService(private val context: Context) {
             // ATOMIC: Chain key update + message insert in one transaction (prevents CW2 crash window)
             Log.d(TAG, "Saving message to database (atomic with key update)...")
             val savedMessageId = database.withTransaction {
+                if (relay != null) DeviceLegacyTextRelay.recordPrimary(database.openHelper.writableDatabase,
+                    relay, roster, System.currentTimeMillis())
                 database.contactKeyChainDao().updateSendChainKey(
                     contactId = contactId,
                     newSendChainKeyBase64 = evolvedKeyBase64,
                     newSendCounter = newSendCounter,
                     timestamp = System.currentTimeMillis()
                 )
-                database.messageDao().insertMessage(message)
+                database.messageDao().insertMessage(message).also {
+                    check(it > 0) { "Message identity already exists; send state rolled back" }
+                }
             }
             val savedMessage = message.copy(id = savedMessageId)
 
@@ -4235,6 +4338,8 @@ class MessageService(private val context: Context) {
      * Called by retry worker to attempt sending Pings for queued messages
      */
     suspend fun sendPingForMessage(message: Message): Result<String> = withContext(Dispatchers.IO) {
+        if (message.isDeviceSyncImported) return@withContext Result.failure(
+            IllegalStateException("Imported history has no contact-delivery ownership"))
         if (!pingSendInFlight.add(message.id)) {
             Log.d(TAG, "Skipping duplicate in-flight PING send for ${message.messageId}")
             return@withContext Result.failure(Exception("PING already in flight for ${message.messageId}"))
@@ -4552,13 +4657,22 @@ class MessageService(private val context: Context) {
                 return@withContext Result.failure(Exception("Message not found"))
             }
 
-            if (!message.isSentByMe) {
+            if (!message.isSentByMe || message.isDeviceSyncImported) {
                 Log.e(TAG, "Cannot retry incoming message $messageId")
                 return@withContext Result.failure(Exception("Cannot retry incoming message"))
             }
 
             Log.i(TAG, "User-triggered immediate retry for message ${message.messageId} (id=$messageId)")
 
+            if (message.messageId.startsWith("dev_")) {
+                val sql = database.openHelper.writableDatabase
+                val exists = sql.query(androidx.sqlite.db.SimpleSQLiteQuery(
+                    "SELECT 1 FROM device_transport_jobs WHERE logical_id=? LIMIT 1",
+                    arrayOf(message.messageId))).use { it.moveToFirst() }
+                if (!exists) return@withContext Result.failure(IllegalStateException("No pending device delivery"))
+                sql.execSQL("UPDATE device_transport_jobs SET next_try_at_ms=0 WHERE logical_id=?", arrayOf(message.messageId))
+                return@withContext Result.success(Unit)
+            }
             // Reset status to PING_SENT to allow retry
             database.messageDao().updateMessageStatus(messageId, com.securelegion.database.entities.Message.STATUS_PING_SENT)
 
@@ -4696,6 +4810,7 @@ class MessageService(private val context: Context) {
             var resentPings = 0
 
             for (msg in awaiting) {
+                if (blobSendInFlight.contains(msg.id)) continue
                 val pingId = msg.pingId ?: continue
                 if (RustBridge.pollForPong(pingId)) {
                     // Guard: re-check status — instant mode may have already set STATUS_SENT
@@ -4733,6 +4848,7 @@ class MessageService(private val context: Context) {
             }.take(10)
 
             for (msg in pendingPingCandidates) {
+                if (blobSendInFlight.contains(msg.id)) continue
                 val fresh = database.messageDao().getMessageById(msg.id) ?: continue
                 if (fresh.messageDelivered || fresh.status == Message.STATUS_SENT || fresh.status == Message.STATUS_DELIVERED) {
                     continue
@@ -4863,6 +4979,7 @@ class MessageService(private val context: Context) {
         contact: com.securelegion.database.entities.Contact,
         pingId: String
     ) {
+        if (message.isDeviceSyncImported) return
         try {
             // Gate check for blob send - PONG received, must have transport
             Log.d(TAG, "Waiting for transport gate before sending message blob...")

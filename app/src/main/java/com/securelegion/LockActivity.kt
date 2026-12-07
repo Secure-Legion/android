@@ -1,6 +1,7 @@
 package com.securelegion
 
 import android.content.Intent
+import android.graphics.Rect
 import android.os.Bundle
 import android.text.SpannableString
 import android.text.Spanned
@@ -8,6 +9,7 @@ import android.text.style.ForegroundColorSpan
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -15,6 +17,7 @@ import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnNextLayout
 import androidx.lifecycle.lifecycleScope
 import com.securelegion.crypto.KeyManager
 import com.securelegion.database.SecureLegionDatabase
@@ -26,7 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-class LockActivity : AppCompatActivity() {
+class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
 
     companion object {
         private const val DURESS_ALERT_DEADLINE_MS = 2_500L
@@ -189,7 +192,19 @@ class LockActivity : AppCompatActivity() {
         )
     }
 
+    override fun onKeyboardVisibilityChanged(visible: Boolean) {
+        val submit = findViewById<View>(R.id.unlockButton) ?: return
+        if (visible && submit.isShown) {
+            findViewById<View>(android.R.id.content).doOnNextLayout {
+                submit.requestRectangleOnScreen(Rect(0, 0, submit.width, submit.height), true)
+            }
+        }
+    }
+
     private fun setupClickListeners() {
+        findViewById<EditText>(R.id.passwordInput).setOnEditorActionListener { _, action, _ ->
+            action == EditorInfo.IME_ACTION_DONE && findViewById<View>(R.id.unlockButton).performClick()
+        }
         // Password visibility toggle
         findViewById<ImageView>(R.id.passwordToggle).setOnClickListener {
             isPasswordVisible = !isPasswordVisible

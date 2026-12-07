@@ -139,6 +139,12 @@ class SecureLegionApplication : Application() {
                     android.view.WindowManager.LayoutParams.FLAG_SECURE
                 )
             }
+            override fun onActivityPostCreated(activity: Activity, savedInstanceState: Bundle?) {
+                if (activity is androidx.appcompat.app.AppCompatActivity) {
+                    activity.window.applyContentInsets(activity as? KeyboardVisibilityListener)
+                }
+            }
+
             override fun onActivityStarted(activity: Activity) {}
 
             override fun onActivityResumed(activity: Activity) {
@@ -184,6 +190,7 @@ class SecureLegionApplication : Application() {
             }
 
             notificationManager.createNotificationChannel(callsChannel)
+            com.securelegion.services.DirectMessageNotifications.createChannel(notificationManager)
             Log.d(TAG, "Notification channels created")
         }
     }

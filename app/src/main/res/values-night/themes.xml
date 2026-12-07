@@ -30,6 +30,8 @@
         <item name="colorOutline">@color/input_border</item>
         <item name="colorOutlineVariant">@color/border_color</item>
         <!-- Status bar - dark mode: light icons -->
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
         <!-- Background -->
         <item name="android:windowBackground">@color/surface_black</item>
         <item name="android:colorBackground">@color/surface_black</item>
@@ -106,6 +108,7 @@
         <item name="windowSplashScreenBackground">#000000</item>
         <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
         <item name="windowSplashScreenIconBackgroundColor">#000000</item>
+        <item name="android:windowLightStatusBar">false</item>
         <item name="postSplashScreenTheme">@style/Theme.SecureLegion</item>
     </style>
 </resources>

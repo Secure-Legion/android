@@ -1,6 +1,7 @@
 package com.securelegion.views
 
 import android.content.Context
+import android.net.Uri
 import android.util.AttributeSet
 import android.view.GestureDetector
 import android.view.LayoutInflater
@@ -36,7 +37,6 @@ class MediaKeyboardView @JvmOverloads constructor(
 
     private var onEmojiSelected: ((String) -> Unit)? = null
     private var onStickerSelected: ((String) -> Unit)? = null
-    private var onGifSelected: ((ByteArray) -> Unit)? = null
     private var onSwipeDismiss: (() -> Unit)? = null
 
     // Fluent emoji state
@@ -102,8 +102,7 @@ class MediaKeyboardView @JvmOverloads constructor(
         stickerPicker.setOnStickerSelectedListener(listener)
     }
 
-    fun setOnGifSelectedListener(listener: (ByteArray) -> Unit) {
-        onGifSelected = listener
+    fun setOnGifSelectedListener(listener: (Uri) -> Unit) {
         gifPicker.setOnGifSelectedListener(listener)
     }
 

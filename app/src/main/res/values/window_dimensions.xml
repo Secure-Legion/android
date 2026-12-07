@@ -1,0 +1,6 @@
+<resources>
+    <dimen name="linked_chat_padding">8dp</dimen>
+    <dimen name="lock_logo_size">64dp</dimen>
+    <dimen name="welcome_gap">16dp</dimen>
+    <dimen name="welcome_logo_size">96dp</dimen>
+</resources>
