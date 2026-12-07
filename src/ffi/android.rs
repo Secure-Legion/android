@@ -6156,6 +6156,17 @@ pub extern "C" fn Java_com_securelegion_crypto_RustBridge_getCircuitEstablished(
     }, 0 as jint)
 }
 
+/// Applied Arti guard mode: -1 when no client is installed, 0 for direct, 1 for bridges.
+#[no_mangle]
+pub extern "C" fn Java_com_securelegion_crypto_RustBridge_getArtiBridgeMode(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jint {
+    catch_panic!(env, {
+        crate::network::arti::active_arti_bridges_enabled().map_or(-1, i32::from)
+    }, -1)
+}
+
 /// Get messaging HS publisher status as a string.
 /// Returns: "Running", "Bootstrapping", "Broken", "Shutdown", etc.
 #[no_mangle]
