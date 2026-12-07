@@ -40,10 +40,6 @@ class SplashActivity : AppCompatActivity() {
             WindowManager.LayoutParams.FLAG_SECURE
         )
 
-        // Black status bar (matches splash screen)
-        @Suppress("DEPRECATION") // edge-to-edge refactor pending
-        run { window.statusBarColor = android.graphics.Color.BLACK }
-
         // Request notification permission on Android 13+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {

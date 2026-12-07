@@ -84,10 +84,6 @@ class CreateAccountActivity : AppCompatActivity() {
             WindowManager.LayoutParams.FLAG_SECURE
         )
 
-        // Make status bar transparent with light icons (matches dark theme)
-        @Suppress("DEPRECATION") // edge-to-edge refactor pending
-        run { window.statusBarColor = android.graphics.Color.BLACK }
-
         setContentView(R.layout.activity_create_account)
 
         // Enable edge-to-edge display

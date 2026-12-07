@@ -126,7 +126,7 @@ class GroupMessageAdapter(
 
     class SentMessageViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         private val messageText: TextView = itemView.findViewById(R.id.messageText)
-        private val messageStatus: ImageView = itemView.findViewById(R.id.messageStatus)
+        private val messageStatus: TextView = itemView.findViewById(R.id.messageStatus)
         private val swipeRevealedTime: TextView = itemView.findViewById(R.id.swipeRevealedTime)
 
         fun bind(
@@ -190,7 +190,7 @@ class GroupMessageAdapter(
     class StickerSentMessageViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         private val stickerAnimation: LottieAnimationView = itemView.findViewById(R.id.stickerAnimation)
         private val gifImage: ImageView = itemView.findViewById(R.id.gifImage)
-        private val messageStatus: ImageView = itemView.findViewById(R.id.messageStatus)
+        private val messageStatus: TextView = itemView.findViewById(R.id.messageStatus)
         private val swipeRevealedTime: TextView = itemView.findViewById(R.id.swipeRevealedTime)
 
         fun bind(

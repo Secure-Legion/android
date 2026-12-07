@@ -2,8 +2,11 @@ package com.securelegion
 
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Rect
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.ToneGenerator
@@ -13,12 +16,14 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
+import android.util.Rational
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.AnimationUtils
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.activity.addCallback
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.floatingactionbutton.FloatingActionButton
@@ -214,6 +219,14 @@ class VoiceCallActivity : BaseActivity() {
         // Get call manager
         callManager = VoiceCallManager.getInstance(this)
 
+        onBackPressedDispatcher.addCallback(this) {
+            if (!enterCallPictureInPicture()) {
+                // If PiP is unavailable, minimize without ending an active call.
+                moveTaskToBack(true)
+                Log.d(TAG, "Back pressed - minimizing to background (call continues)")
+            }
+        }
+
         // Set up call state observer
         callManager.onCallStateChanged = { state ->
             handleCallStateChanged(state)
@@ -267,6 +280,9 @@ class VoiceCallActivity : BaseActivity() {
             // Start the call immediately
             startActualCall()
         }
+
+        // The source rectangle is only valid after the call content has been laid out.
+        waveformView.post { updatePictureInPictureParams() }
     }
 
     /**
@@ -286,6 +302,7 @@ class VoiceCallActivity : BaseActivity() {
         android.util.Log.i(TAG, "Received CALL_ANSWER for our outgoing call")
         waitingForAnswer = false
         theirEphemeralKey = receivedTheirEphemeralKey
+        updatePictureInPictureParams()
 
         // Stop ringback tone
         stopRingbackTone()
@@ -329,6 +346,7 @@ class VoiceCallActivity : BaseActivity() {
             android.util.Log.i(TAG, "Connectivity test passed - updated UI to 'Calling...'")
             // The caller will now send CALL_OFFER and we'll wait for CALL_ANSWER
             waitingForAnswer = true
+            updatePictureInPictureParams()
         }
     }
 
@@ -495,6 +513,7 @@ class VoiceCallActivity : BaseActivity() {
         // Stop waiting if we're in waiting state
         val wasWaitingForAnswer = waitingForAnswer
         waitingForAnswer = false
+        updatePictureInPictureParams()
 
         // Stop ringback tone
         stopRingbackTone()
@@ -651,6 +670,7 @@ class VoiceCallActivity : BaseActivity() {
                 }
                 else -> {}
             }
+            updatePictureInPictureParams()
         }
     }
 
@@ -1095,14 +1115,66 @@ class VoiceCallActivity : BaseActivity() {
         }
     }
 
-    @Deprecated("Use OnBackPressedDispatcher")
-    @Suppress("GestureBackNavigation", "DEPRECATION")
-    override fun onBackPressed() {
-        // Back button should minimize app, not end call (like real phone apps)
-        // Call continues in background, user can return via ongoing notification
-        moveTaskToBack(true)
-        Log.d(TAG, "Back button pressed - minimizing to background (call continues)")
-        super.onBackPressed()
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Android 12+ uses auto-enter for a smooth gesture transition.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            enterCallPictureInPicture()
+        }
+    }
+
+    private fun isCallEligibleForPictureInPicture(): Boolean =
+        waitingForAnswer ||
+            needsConnectivityTest ||
+            (::callManager.isInitialized && callManager.hasActiveCall())
+
+    private fun buildPictureInPictureParams(autoEnter: Boolean): PictureInPictureParams {
+        val sourceRect = Rect()
+        waveformView.getGlobalVisibleRect(sourceRect)
+        return PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(1, 1))
+            .apply {
+                if (!sourceRect.isEmpty) {
+                    setSourceRectHint(sourceRect)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setAutoEnterEnabled(autoEnter)
+                    setSeamlessResizeEnabled(true)
+                }
+            }
+            .build()
+    }
+
+    private fun updatePictureInPictureParams() {
+        if (!::waveformView.isInitialized) return
+        setPictureInPictureParams(
+            buildPictureInPictureParams(isCallEligibleForPictureInPicture())
+        )
+    }
+
+    private fun enterCallPictureInPicture(): Boolean {
+        if (!isCallEligibleForPictureInPicture() || isInPictureInPictureMode) {
+            return false
+        }
+
+        return try {
+            enterPictureInPictureMode(buildPictureInPictureParams(autoEnter = true))
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "Unable to enter picture-in-picture: ${e.message}")
+            false
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        val chromeVisibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.backButton)?.visibility = chromeVisibility
+        findViewById<View>(R.id.titleText)?.visibility = chromeVisibility
+        findViewById<View>(R.id.signalBarsContainer)?.visibility = chromeVisibility
+        findViewById<View>(R.id.controlButtonsLayout)?.visibility = chromeVisibility
     }
 
     override fun onDestroy() {

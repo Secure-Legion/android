@@ -1279,7 +1279,9 @@ class AddFriendActivity : BaseActivity() {
                 updateFriendRequestBadge()
 
                 // Notify MainActivity so its badge + contact list update immediately
-                sendBroadcast(Intent("com.securelegion.FRIEND_REQUEST_RECEIVED"))
+                sendBroadcast(
+                    Intent("com.securelegion.FRIEND_REQUEST_RECEIVED").setPackage(packageName)
+                )
 
             } catch (e: Exception) {
                 Log.e(TAG, "Phase 2 acceptance failed", e)

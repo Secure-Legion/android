@@ -7,6 +7,7 @@ import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.addCallback
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -62,6 +63,9 @@ class AddGroupMembersActivity : BaseActivity() {
         initializeViews()
         setupSearch()
         loadContacts()
+        onBackPressedDispatcher.addCallback(this) {
+            finishWithSelection()
+        }
     }
 
     private fun setupWindowInsets() {
@@ -117,11 +121,6 @@ class AddGroupMembersActivity : BaseActivity() {
         }
         setResult(RESULT_OK, resultIntent)
         finish()
-    }
-
-    @Deprecated("Use onBackPressedDispatcher")
-    override fun onBackPressed() {
-        finishWithSelection()
     }
 
     private fun setupSearch() {

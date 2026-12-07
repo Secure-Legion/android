@@ -1,0 +1,16 @@
+Secure is a private messenger for one-to-one and group conversations. Your device creates your messaging identity without asking for a phone number or email address. Messages are end-to-end encrypted and travel over Tor onion services, without a central messaging server or an exit relay.
+
+• Add someone by scanning their QR invitation. Choose when your own invitation expires and how many times it can be used. Your phone’s address book stays on your device.
+
+• Send text, photos, and voice notes. Quote a message when you reply, react with an emoji, or share a sticker or GIF. Set a timer for messages you want to disappear.
+
+• Secure supports hybrid post-quantum key exchange with compatible contacts and derives fresh encryption keys as direct messages are sent.
+
+• Save your 12-word recovery phrase to restore your identity after reinstalling. You can also recover your contact list by reconnecting with a contact who holds an encrypted backup.
+
+• Set a separate duress PIN to trigger alerts for contacts you choose. You can also configure it to erase Secure’s local data.
+
+Secure has no ads, trackers, or analytics. During open testing, visit https://securelegion.org/ for support and feedback.
+
+Follow @SecureLegion on X.
+Privacy policy: https://securelegion.org/privacy

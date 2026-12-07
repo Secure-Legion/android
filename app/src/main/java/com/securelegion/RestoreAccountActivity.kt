@@ -36,10 +36,6 @@ class RestoreAccountActivity : AppCompatActivity() {
             WindowManager.LayoutParams.FLAG_SECURE
         )
 
-        // Make status bar transparent with light icons (matches dark theme)
-        @Suppress("DEPRECATION") // edge-to-edge refactor pending
-        run { window.statusBarColor = android.graphics.Color.TRANSPARENT }
-
         setContentView(R.layout.activity_restore_account)
 
         RestoreSeedSession.clear()

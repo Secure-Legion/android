@@ -33,7 +33,7 @@ android {
         applicationId = "com.securelegion"
         minSdk = 29  // Android 10+
         targetSdk = 36
-        versionCode = 36
+        versionCode = 38
         versionName = "1.0.0"
 
         // Keep the package aligned with the native build matrix. The removed legacy x86 binary
@@ -156,6 +156,10 @@ android {
 
             signingConfig = signingConfigs.getByName("release")
 
+            // The Play flavor has no wallet/swap surface, so never ship the private
+            // Jupiter credential in this artifact. R8 is not a secrets vault.
+            buildConfigField("String", "JUPITER_API_KEY", "\"\"")
+
             buildConfigField("boolean", "ENABLE_TOR", "true")
             // Voice CALLING only — not voice messages. Voice messages use MediaRecorder
             // (AAC) via utils/VoiceRecorder.kt and remain available on this flavor.
@@ -258,7 +262,7 @@ android {
             isShrinkResources = true  // Remove unused resources
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                "proguard-rules-optimized.pro"
             )
             // NOTE: no signingConfig set here — each flavor specifies its own
             // (release vs Solana dApp Store key). See productFlavors above.

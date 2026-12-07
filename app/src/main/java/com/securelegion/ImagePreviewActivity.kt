@@ -1,5 +1,6 @@
 package com.securelegion
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -99,10 +100,6 @@ class ImagePreviewActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        @Suppress("DEPRECATION") run {
-            window.statusBarColor = Color.TRANSPARENT
-            window.navigationBarColor = Color.BLACK
-        }
 
         setContentView(R.layout.activity_image_preview)
 
@@ -405,6 +402,9 @@ class ImagePreviewActivity : AppCompatActivity() {
         }
     }
 
+    // PhotoEditor still declares WRITE_EXTERNAL_STORAGE for this API, but this path is
+    // always inside this app's cache directory and requires no storage permission.
+    @SuppressLint("MissingPermission")
     private suspend fun saveBitmapToTemp(prefix: String): File? {
         return try {
             val saveSettings = SaveSettings.Builder()

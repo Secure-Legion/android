@@ -1,0 +1,213 @@
+Direct messages and delivery receipts across Android, iOS and desktop
+Engineering handoff | 20 November 2026 | Findings and proposed changes
+
+What the captures establish
+
+On the iPhone, the inbox handed a 341-byte device-transport (C0) frame to the
+app at 03:31:17.638. Ten milliseconds later the receiver rejected counter 5.
+Counters 6 and 7 followed the same path. Across the export, 303 attempts
+failed the missing-bootstrap check. The counts for counters 5, 6, 7 and 8
+were 68, 79, 78 and 78. These are repeated attempts. The receiver found a
+saved session still waiting for initialization. The encrypted packet lacked
+the bootstrap it needed to decrypt and commit. It can accept a later first
+counter within its 16-packet window if the packet carries the bootstrap.
+
+There was also a measurable outbound delay on iOS. At 10:29:33 UTC the
+tunnel received a 341-byte send request. It logged a 22,989 ms wait for a
+send slot for that size before handing it to Tor. Eleven 307-byte sends
+waited 23,916 to 196,650 ms for that same queue. Wire types and job IDs are
+redacted in these lines. Frame size alone cannot identify a particular ACK.
+Tor connection timeouts also occurred. The queue times measure a separate,
+local delay.
+
+The paired Pixel 9a build 51 export covers 03:30:53.319 to 03:31:30.337
+MST and contains no C0 trace entries. The files cannot identify the original
+sender of every rejected attempt or give an end-to-end latency for one job.
+Earlier live Pixel logcat showed a DATA write for job tag 561fbc62 at
+03:30:26.294 and an account-storage ACK for the same tag at 03:32:18.879.
+That is 112.585 seconds on the sender's clock. The tag can span multiple
+recipient copies, so the interval includes any retry and scheduling delays.
+
+What changed after pre-sync messaging
+
+* iOS 35 and Android 36 sent ordinary text to the contact's messaging onion
+  on their fast path. Pre-sync iOS could return a receipt for an already
+  stored duplicate on the incoming stream. For a newly committed message
+  it also had a durable outgoing ACK queue. Neither build implemented C0.
+* Current mobile builds choose per-device C0 for a known signed contact
+  roster. The iOS tunnel puts incoming C0 in a shared inbox and drops the
+  stream handle from the handoff. The app watcher stops in the background.
+  It removes the file before handing it to the receiver. The committed ACK
+  is cached, but sending it opens another connection. The C0 send worker
+  retries requests and DATA. There is no equivalent scheduled ACK retry.
+  A separate outbox-preparation error can also skip a just-committed reply.
+* iOS puts all C0 traffic into two control send slots shared with roster
+  traffic. On Android, the coroutine that polls one inbound device frame
+  also sends roster work, group work and queued C0 traffic. A native send
+  can occupy that coroutine for up to 35 seconds. These are two places a
+  healthy peer can wait behind work for a different peer.
+* Historical Android erased the bootstrap when it sealed its first DATA.
+  An authorized sibling's account-storage ACK could then remove the only
+  queued phone packet containing it. Later exact retries could never
+  initialize that phone. Current builds retain the bootstrap until the
+  intended device acknowledges an exact packet. Android migration 68 to 69
+  retires suspect sessions but still schedules their already sealed jobs.
+  Both current platforms also retire a sibling's session when an account ACK
+  cancels an assigned packet. This can trigger a new handshake for the next
+  draft, including on a previously established session.
+
+Database reproduction
+
+An in-memory SQLite run used the actual Android table definitions, seal and
+ACK cleanup statements at ccd151d, and migration and due-job statements at
+51e9f3b. With two authorized destinations, the desktop ACK removed the
+phone's only queued bootstrap. Eight subsequent phone packets still came out
+of the post-upgrade retry query byte-for-byte with the bootstrap flag clear.
+On a fresh build 51 session, sealing nine packets retained the bootstrap,
+and the cleanup statement cleared it only on the acknowledged peer. The
+fixture used synthetic payloads. It exercises storage and retry behavior.
+
+There is a second reproducible failure in draft selection. iOS selects the
+oldest draft, then stops the whole batch when that device's 16-packet window
+is full. Android's equivalent draft query can keep assigning past the
+window. I ran both production selects in SQLite with one full session and
+another ready contact. Applying the following predicate before ORDER BY
+selected the ready contact on both platforms. Settling the oldest outstanding
+packet made the held draft eligible again. Android's exact-wire
+retry remained eligible throughout.
+
+  AND (j.wire IS NOT NULL OR NOT EXISTS (
+      SELECT 1 FROM device_transport_jobs outstanding
+       WHERE outstanding.account_ed = j.account_ed
+         AND outstanding.peer_device_id = j.peer_device_id
+         AND outstanding.local_device_id = j.local_device_id
+         AND outstanding.session_id = j.session_id
+         AND outstanding.wire IS NOT NULL
+         AND outstanding.counter <= s.counter - 16))
+
+Bind the protocol's window constant in the shipping implementation. Keep a
+separate per-session initialization flag for upgrades with unknown history.
+Until that device has proved it can decrypt, hold new counters at the
+initial receive window even if a sibling settles its copy.
+
+Proposed delivery contract
+
+1. Keep one persisted sending session per device pair and direction. Use the
+   existing session request and prekey when the pair first connects. On a
+   warm session the first outbound frame for a new message is DATA. While
+   initialization is unconfirmed, carry the existing bootstrap inside
+   DATA. Clear it only on an authenticated ACK matching that device,
+   session, counter, job and wire hash. Rate-limit duplicate requests per
+   pair and schedule DATA fairly across peers within the receive window.
+
+2. Commit one logical message and its durable send obligation before showing
+   it as queued. Prioritize delivery to an authorized contact device. An
+   alternate authorized device can take over if the first is unreachable.
+   Replicate committed messages and receipts to linked devices in the
+   background. A device ACK proves that device stored the message. An account
+   ACK additionally requires durable responsibility for account catch-up.
+   Either can mark that message delivered under the current UI semantics.
+   Only an account ACK transfers the other eligible delivery obligations.
+   Cancel unsealed drafts when covered. For already assigned counters, drain
+   the exact wires under the existing receive window or use an explicitly
+   negotiated bounded skip. This preserves healthy sessions and avoids an
+   unbounded counter gap.
+
+3. On receive, authenticate and decrypt, then commit the application event,
+   replay record, ratchet change, exact signed ACK and outgoing receipt work
+   in one transaction. Return that ACK on the incoming Tor stream whenever
+   both endpoints advertise support. A socket write or inbox file alone
+   cannot produce a delivery receipt. If the reply stream has closed, send
+   the same cached ACK from an independent priority queue. Retain the
+   canonical receipt for duplicate DATA. Bound retries with backoff, expiry
+   and deduplication. No ACK-of-ACK is required.
+
+4. On iOS, preserve a bounded reply handle for a foreground commit. Claim
+   the encrypted inbox item durably and remove it after commit, or after a
+   classified permanent rejection. While the app is suspended or locked,
+   replay an available previously committed receipt, or spool new DATA for
+   the authorized receiver with deduplication, limits and expiry. Move live
+   commit into the tunnel only if it can use the device keys and database
+   under the existing lock policy. Dispatch receipts before unrelated
+   preparation. On Android, pass a reply handle through Rust/JNI, detach
+   ingress from blocking outbound dials, and prioritize receipts and new
+   chat traffic over roster, group catch-up and bulk sync. On desktop, add
+   the same negotiated read/write and fallback behavior for C0. Existing
+   signed DATA and storage ACK bodies suffice for the normal path.
+
+5. Recover already stranded jobs explicitly. Distinguish an offline peer
+   from a peer with a missing bootstrap. For upgraded peers, negotiate a
+   rate-limited signed "bootstrap needed" result bound to the exact incoming
+   job and session. Treat this as a repair signal. A timeout or a pre-upgrade
+   row with an empty bootstrap is insufficient evidence of data loss.
+   Replay the original saved bootstrap-bearing wire if available. If it is gone,
+   use an authorized copy of the original event from the sender's retained
+   content or the receiving account's committed history. For direct repair
+   negotiate a new envelope with the original author/device, event ID and
+   content digest, a fresh transport job, and verified deduplication at
+   commit. Today the logical ID derives from the sending account, device
+   and job. A fresh job alone creates a second visible message. Reusing the
+   old job with different ciphertext conflicts with replay checks. Preserve
+   the original job's audit trail, apply expiry/deletion rules, and settle
+   it only against a verified recovery result. If eligible content cannot
+   be recovered, expose the unresolved send and an explicit resend action.
+
+Compatibility and rollout
+
+* On a primary, keep the original contact messaging onion, wire format and
+  legacy receipt for a contact that has never advertised a device roster.
+  Preserve incoming legacy messaging from pre-sync contacts in either direction.
+* For a linked desktop or phone sending to a pre-sync contact, forward an
+  authenticated send intent with a stable client ID to its own authorized
+  primary. The primary deduplicates, sends one legacy message using the
+  established contact identity and syncs the result back. An offline primary
+  leaves this send queued. Modern contacts with authorized devices can
+  continue delivering directly while their primary is offline.
+* For an existing C0 peer, continue exact C0 retries and reverse-path ACKs.
+  Advertise each new capability in authenticated peer metadata and use it
+  only when both sides support it. A timeout never changes the selected
+  wire protocol. Ship local queue separation and durable ACK retry first,
+  then negotiated same-stream replies and explicit event repair.
+
+Release checks
+
+* Warm session, ten texts, two devices. Require zero new handshakes, one
+  visible row per event on each recipient after catch-up and a verified ACK
+  on the sending device while both chats remain open.
+* Hold maintenance dials open in a deterministic transport test. An
+  unrelated inbound message, its receipt and a new outbound text must
+  progress before those dials complete. Drop the first ACK and restart the
+  receiver. The sender must converge with one committed recipient row.
+* Have one sibling ACK before the phone sees its first DATA. Exercise both
+  existing sealed jobs after upgrade and a fresh session. Verify exact
+  recovery, a bounded counter window, and no session rotation caused solely
+  by the sibling's receipt.
+* Exercise iOS foreground, suspended, locked and reopened. Check that a
+  staged file cannot mark a message delivered, committed receipts survive
+  restart, and any deferred message commits once when access returns.
+* Test Android 36 and iOS 35 against modern primaries in both directions.
+  Pair two C0 builds with only one supporting same-stream replies. Test a
+  linked desktop sending to a pre-sync contact while the desktop owner's
+  primary is offline and again when it returns. Include a single-device contact.
+* Instrument opaque per-job tags for queue wait, dial, wire write, receive,
+  commit, ACK attempt, ACK verification and UI update. Time intervals on
+  one device's monotonic clock. Compare the old and new paths on the same
+  devices and network before assigning the remaining latency to Tor.
+
+Source anchors
+
+Android 7aa8360, MessageService.kt, sendMessage fast text path.
+Android ccd151d and 51e9f3b, DeviceTransportSessionStore.kt, nextDataWire,
+acceptAcknowledgment and dueSends. SecureLegionDatabase.kt, MIGRATION_68_69.
+Android 51e9f3b, DeviceRosterRuntime.kt, inbound loop and pumpGroup.
+Native Android secure-legion-core/src/ffi/android.rs, sendDeviceOnionFrame.
+iOS e02fcd4 (build 35), MessageSender.swift and MessageReceiver.swift, fast
+text and queueDeliveryAckIfPossible. PacketTunnelProvider.swift, stored
+duplicate path and sendMessageAck.
+iOS c491102 (build 56), Shared/Protocol/DeviceTransportStore.swift,
+receiveData and receiveAcknowledgment. InboxWatcher.swift, inbox processing.
+Secure/Services/DeviceTransportRuntime.swift, handle and pump.
+SecureTunnel/PacketTunnelProvider.swift, handleIncomingDeviceTransport,
+sendLane and IPC send gate. Secure/SecureApp.swift, watcher lifecycle.
+Paired captures dated 2026-11-20, iOS T10-31-44Z (inbox at lines 1397 to
+1407, tunnel gate at lines 1591 and 2294) and Android _03-31-31.

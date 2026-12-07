@@ -30,10 +30,6 @@
         <item name="colorOutline">@color/input_border</item>
         <item name="colorOutlineVariant">@color/border_color</item>
         <!-- Status bar - black header even in light mode (matches iOS) -->
-        <item name="android:statusBarColor">#000000</item>
-        <item name="android:navigationBarColor">#000000</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
         <!-- Background -->
         <item name="android:windowBackground">@color/surface_black</item>
         <item name="android:colorBackground">@color/surface_black</item>
@@ -49,8 +45,6 @@
         <!-- AlertDialog styling -->
         <item name="alertDialogTheme">@style/CustomAlertDialog</item>
         <item name="materialAlertDialogTheme">@style/CustomAlertDialog</item>
-        <!-- Edge-to-edge and display cutout support -->
-        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
 
     <style name="CustomAlertDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
@@ -164,9 +158,6 @@
         <item name="windowSplashScreenBackground">#000000</item>
         <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
         <item name="windowSplashScreenIconBackgroundColor">#000000</item>
-        <item name="android:statusBarColor">#000000</item>
-        <item name="android:navigationBarColor">#000000</item>
-        <item name="android:windowLightStatusBar">false</item>
         <item name="postSplashScreenTheme">@style/Theme.SecureLegion</item>
     </style>
 </resources>

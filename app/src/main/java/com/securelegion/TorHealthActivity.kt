@@ -220,11 +220,9 @@ class TorHealthActivity : AppCompatActivity() {
             } else {
                 startService(intent)
             }
-            // Kick the health monitor IMMEDIATELY. Its first run is a OneTimeWork that
-            // fires as soon as WorkManager schedules it, which runs an HS self-test +
-            // calls setTorProofOk() on success. Without this kick, proof state stays
-            // pre-toggle (or zero on a fresh process) and the Connected indicator
-            // never turns green even though the transport is back.
+            // Re-arm the periodic health safety net after Tor is enabled. User-facing
+            // connectivity is derived from live transport and publisher state, while
+            // proof timestamps remain internal diagnostics.
             try {
                 com.securelegion.workers.TorHealthMonitorWorker.schedulePeriodicCheck(this)
             } catch (e: Throwable) {
@@ -264,12 +262,14 @@ class TorHealthActivity : AppCompatActivity() {
             val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork)
             val hasInternet = capabilities?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 
-            val lastProofMs = try { RustBridge.getLastTorProofMs() } catch (_: Throwable) { 0L }
-            val lastNetworkChangeMs = com.securelegion.services.TorService.getLastNetworkChangeMs()
-            val hasFreshProof = lastProofMs > 0 && lastProofMs >= lastNetworkChangeMs
-
-            val isLive = hasInternet && bootstrapPercent >= 100 && hasFreshProof
-            val isConnecting = hasInternet && (bootstrapPercent < 100 || circuitsEstablished != 1 || !hasFreshProof)
+            val hsPublisherStatus = try { RustBridge.getHsPublisherStatus() } catch (_: Throwable) { null }
+            val isLive = TorConnectionReadiness.isConnected(
+                hasValidatedInternet = hasInternet,
+                bootstrapPercent = bootstrapPercent,
+                circuitsEstablished = circuitsEstablished,
+                hsPublisherStatus = hsPublisherStatus
+            )
+            val isConnecting = hasInternet && !isLive
 
             // Populate the three diagnostic rows — shows the user exactly which component
             // is lagging when the "Connected" indicator disagrees with perceived reachability.

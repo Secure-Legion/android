@@ -52,6 +52,16 @@
             android:textColor="?attr/colorOnSurfaceVariant"
             android:fontFamily="@font/poppins_regular" />
 
+        <TextView
+            android:id="@+id/walletAddress"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="middle"
+            android:maxLines="1"
+            android:textSize="11sp"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:fontFamily="@font/poppins_regular" />
+
     </LinearLayout>
 
     <!-- Balance Toggle Button -->

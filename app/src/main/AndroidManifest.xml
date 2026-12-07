@@ -27,11 +27,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- VPN Service for Tor Mode (Routes all device traffic through Tor) -->
-    <uses-permission
-        android:name="android.permission.BIND_VPN_SERVICE"
-        tools:ignore="ProtectedPermissions" />
-
     <!-- Notifications (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -61,13 +56,11 @@
             android:name=".MainActivity"
             android:exported="false"
             android:launchMode="singleTask"
-            android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustPan" />
 
         <activity
             android:name=".VaultActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
+            android:exported="false" />
 
         <activity
             android:name=".PremiumActivity"
@@ -87,13 +80,13 @@
         <activity
             android:name=".VoiceCallActivity"
             android:exported="false"
-            android:screenOrientation="portrait"
+            android:supportsPictureInPicture="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
             android:launchMode="singleTop" />
 
         <activity
             android:name=".IncomingCallActivity"
             android:exported="false"
-            android:screenOrientation="portrait"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:excludeFromRecents="true" />
@@ -125,8 +118,7 @@
 
         <activity
             android:name=".TorHealthActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
+            android:exported="false" />
 
         <activity
             android:name=".ComposeActivity"
@@ -144,8 +136,7 @@
 
         <activity
             android:name=".QRScannerActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
+            android:exported="false" />
 
         <activity
             android:name=".BackupSeedPhraseActivity"
@@ -169,7 +160,6 @@
         <activity
             android:name=".LockActivity"
             android:exported="false"
-            android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustNothing" />
 
         <activity
@@ -191,8 +181,7 @@
 
         <activity
             android:name=".WalletIdentityActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
+            android:exported="false" />
 
         <activity
             android:name=".WalletActivity"
@@ -238,13 +227,11 @@
 
         <activity
             android:name=".BridgeActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
+            android:exported="false" />
 
         <activity
             android:name=".CommunicationModeActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
+            android:exported="false" />
 
         <activity
             android:name=".AutoLockActivity"
@@ -258,24 +245,20 @@
         <activity
             android:name=".WelcomeActivity"
             android:exported="false"
-            android:screenOrientation="portrait"
             android:theme="@style/Theme.SecureLegion.NoStartingWindow" />
 
         <activity
             android:name=".CreateAccountActivity"
             android:exported="false"
-            android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".AccountCreatedActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
+            android:exported="false" />
 
         <activity
             android:name=".RestoreAccountActivity"
             android:exported="false"
-            android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
@@ -443,7 +426,8 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="systemExempted"
-            android:permission="android.permission.BIND_VPN_SERVICE">
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            tools:ignore="ForegroundServicePermission">
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>

@@ -65,6 +65,20 @@ import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
 
+internal const val SYNC_WIRE_PREFIX_SIZE = 1 + 32
+internal const val SYNC_WIRE_SIGNATURE_SIZE = 64
+
+/**
+ * Legacy Android/iOS sync blobs sign the sync-frame body only. Keep extraction
+ * centralized so receiving code cannot accidentally verify a different region.
+ */
+internal fun extractLegacySyncSignedBody(wire: ByteArray): ByteArray {
+    require(wire.size > SYNC_WIRE_PREFIX_SIZE + SYNC_WIRE_SIGNATURE_SIZE) {
+        "Sync wire is too short"
+    }
+    return wire.copyOfRange(SYNC_WIRE_PREFIX_SIZE, wire.size - SYNC_WIRE_SIGNATURE_SIZE)
+}
+
 /**
  * Foreground service that keeps Tor hidden service running 24/7
  * Enables the Ping-Pong Wake Protocol by maintaining persistent .onion address
@@ -1937,7 +1951,9 @@ class TorService : Service() {
                     requestId,
                     com.securelegion.models.PendingFriendRequest.STATUS_PENDING
                 )
-                appContext.sendBroadcast(Intent(ACTION_FRIEND_REQUEST_STATUS_CHANGED))
+                appContext.sendBroadcast(
+                    Intent(ACTION_FRIEND_REQUEST_STATUS_CHANGED).setPackage(appContext.packageName)
+                )
                 FriendRequestWorker.nudgeDispatcher(appContext, "direct-no-service")
                 return
             }
@@ -2087,7 +2103,9 @@ class TorService : Service() {
                         requestId,
                         com.securelegion.models.PendingFriendRequest.STATUS_PENDING
                     )
-                    appContext.sendBroadcast(Intent(ACTION_FRIEND_REQUEST_STATUS_CHANGED))
+                    appContext.sendBroadcast(
+                        Intent(ACTION_FRIEND_REQUEST_STATUS_CHANGED).setPackage(appContext.packageName)
+                    )
                     if (replaceDispatcher) {
                         FriendRequestWorker.nudgeDispatcher(appContext, "direct-finished")
                     } else {
@@ -2171,7 +2189,9 @@ class TorService : Service() {
                     Log.w(TAG, "Worker completed Phase 3 but pending UI cleanup failed")
                 }
             }
-            appContext.sendBroadcast(Intent(ACTION_FRIEND_REQUEST_STATUS_CHANGED))
+            appContext.sendBroadcast(
+                Intent(ACTION_FRIEND_REQUEST_STATUS_CHANGED).setPackage(appContext.packageName)
+            )
             appContext.sendBroadcast(
                 Intent("com.securelegion.FRIEND_REQUEST_COMPLETED")
                     .setPackage(appContext.packageName)
@@ -3877,7 +3897,9 @@ class TorService : Service() {
         }
         if (!found) return@synchronized true
         val committed = prefs.edit().putStringSet("pending_requests_v2", remaining).commit()
-        if (committed) sendBroadcast(Intent(ACTION_FRIEND_REQUEST_STATUS_CHANGED))
+        if (committed) {
+            sendBroadcast(Intent(ACTION_FRIEND_REQUEST_STATUS_CHANGED).setPackage(packageName))
+        }
         committed
     }
 
@@ -5195,7 +5217,9 @@ class TorService : Service() {
                 }
                 if (removed > 0) {
                     Log.i(TAG, "Startup cleaned $removed stale confirmed friend-request UI/retry row(s)")
-                    sendBroadcast(Intent(ACTION_FRIEND_REQUEST_STATUS_CHANGED))
+                    sendBroadcast(
+                        Intent(ACTION_FRIEND_REQUEST_STATUS_CHANGED).setPackage(packageName)
+                    )
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Startup confirmed friend-request cleanup failed", e)
@@ -6556,7 +6580,7 @@ class TorService : Service() {
                     return
                 }
                 val senderX25519 = encryptedMessageWire.copyOfRange(1, 33)
-                val body = encryptedMessageWire.copyOfRange(33, encryptedMessageWire.size - 64)
+                val body = extractLegacySyncSignedBody(encryptedMessageWire)
                 Log.i(TAG, "SYNC 0x${"%02x".format(wireType)} intercepted: body=${body.size} bytes")
                 serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     try {
@@ -6582,12 +6606,11 @@ class TorService : Service() {
                             return@launch
                         }
                         // Transport-layer signature verification.
-                        // Wire layout: [type:1][senderX25519:32][body][signature:64]
-                        // Signature is over [type][senderX25519][body] (everything before sig).
-                        val signedRegion = encryptedMessageWire.copyOfRange(0, encryptedMessageWire.size - 64)
+                        // Wire layout: [type:1][senderX25519:32][body][signature:64].
+                        // Existing Android/iOS senders sign the body only.
                         val signature = encryptedMessageWire.copyOfRange(encryptedMessageWire.size - 64, encryptedMessageWire.size)
                         val sigOk = try {
-                            RustBridge.verifySignature(signedRegion, signature, pubkeyBytes)
+                            RustBridge.verifySignature(body, signature, pubkeyBytes)
                         } catch (e: Throwable) {
                             Log.e(TAG, "SYNC: verifySignature threw", e); false
                         }

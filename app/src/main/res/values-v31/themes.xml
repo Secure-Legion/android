@@ -36,7 +36,6 @@
         <item name="colorOutlineVariant">#333333</item>
 
         <!-- Status bar color. -->
-        <item name="android:statusBarColor">#000000</item>
 
         <!-- Background colors -->
         <item name="android:windowBackground">#000000</item>
