@@ -20,6 +20,12 @@ class NonceReplayCache(
         /*accessOrder=*/ false
     )
 
+    /** The serialized inbox writer can release its own claim when persistence failed. */
+    @Synchronized
+    fun releaseUnstored(nonce: String) {
+        entries.remove(nonce)
+    }
+
     /**
      * Records the nonce if absent. Returns true if this nonce was already recorded
      * (i.e. it's a replay). Lazily sweeps expired entries on each call.

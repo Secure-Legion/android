@@ -4078,6 +4078,7 @@ class TorService : Service() {
      * Payload: {"username": "...", "friendRequestOnion": "...", "x25519PublicKey": "..."}
      */
     private fun handlePhase1FriendRequest(encryptedPayload: ByteArray) {
+        var uncommittedNonce: String? = null
         try {
             Log.i(TAG, "Processing Phase 1 friend request (PIN-encrypted)")
 
@@ -4124,17 +4125,6 @@ class TorService : Service() {
                 return
             }
 
-            // Track decrypt count for PIN rotation (only on current PIN)
-            if (usedCurrentPin) {
-                keyManager.incrementPinDecryptCount()
-            }
-
-            // Check if PIN should rotate after this decryption
-            val securityPrefs = getSharedPreferences("security_prefs", android.content.Context.MODE_PRIVATE)
-            val intervalMs = securityPrefs.getLong("pin_rotation_interval_ms", 24 * 60 * 60 * 1000L)
-            val maxDecrypts = securityPrefs.getInt("pin_max_uses", 5)
-            keyManager.rotatePinIfNeeded(cardManager, intervalMs, maxDecrypts)
-
             Log.i(TAG, "Phase 1 decrypted successfully, parsing envelope")
 
             val envelope = FriendRequestEnvelope.parse(decryptedJson!!)
@@ -4147,6 +4137,12 @@ class TorService : Service() {
             val currentToken = keyManager.getInviteToken()
             if (currentPin == null || currentToken == null) {
                 Log.e(TAG, "No PIN or invite token stored — cannot validate FR")
+                return
+            }
+
+            val senderCard = com.securelegion.models.ContactCard.fromJson(envelope.senderCardJson)
+            if (senderCard == null) {
+                Log.w(TAG, "Sender ContactCard JSON malformed — rejecting")
                 return
             }
 
@@ -4166,12 +4162,8 @@ class TorService : Service() {
                 return
             }
 
+            uncommittedNonce = envelope.nonce
             Log.i(TAG, "FR envelope validated (PIN + token + nonce + timestamp all OK)")
-            val senderCard = com.securelegion.models.ContactCard.fromJson(envelope.senderCardJson)
-            if (senderCard == null) {
-                Log.w(TAG, "Sender ContactCard JSON malformed — rejecting")
-                return
-            }
             val username = senderCard.displayName
             val friendRequestOnion = senderCard.friendRequestOnion
             val x25519PublicKey = android.util.Base64.encodeToString(senderCard.x25519PublicKey, android.util.Base64.NO_WRAP)
@@ -4192,6 +4184,7 @@ class TorService : Service() {
                     ?: if (friendRequestOnion.isNotBlank()) database.contactDao().getContactByOnionAddress(friendRequestOnion) else null
             }
             if (existingContact != null && existingContact.friendshipStatus == com.securelegion.database.entities.Contact.FRIENDSHIP_CONFIRMED) {
+                uncommittedNonce = null
                 Log.i(TAG, "Phase 1 FR from already-confirmed contact '${existingContact.displayName}' — ignoring")
                 return
             }
@@ -4241,6 +4234,18 @@ class TorService : Service() {
                 null
             }
 
+            if (dedupRowId != null) uncommittedNonce = null
+            // Keep the previous invitation valid through authentication and persistence,
+            // even when this very request reaches the automatic rotation threshold.
+            if (dedupRowId != null && dedupRowId != -1L) {
+                runCatching {
+                    if (usedCurrentPin) keyManager.incrementPinDecryptCount()
+                    val prefs = getSharedPreferences("security_prefs", MODE_PRIVATE)
+                    keyManager.rotatePinIfNeeded(cardManager, prefs.getLong("pin_rotation_interval_ms", 86_400_000L),
+                        prefs.getInt("pin_max_uses", 5))
+                }.onFailure { Log.w(TAG, "Stored friend request; invite rotation deferred", it) }
+            }
+
             val shouldNotify = dedupRowId != null && dedupRowId != -1L &&
                 saveResult == PendingFriendRequestSaveResult.NEW
             if (shouldNotify) {
@@ -4263,6 +4268,8 @@ class TorService : Service() {
 
         } catch (e: Exception) {
             Log.e(TAG, "Error processing Phase 1 friend request", e)
+        } finally {
+            uncommittedNonce?.let(frNonceCache::releaseUnstored)
         }
     }
 
@@ -4290,6 +4297,7 @@ class TorService : Service() {
 
         try {
             val phase2Obj = org.json.JSONObject(decryptedJson)
+            if (phase2Obj.optInt("phase", -1) == 3) return null
             if (phase2Obj.optInt("phase", -1) == 2 && phase2Obj.has("contact_card")) {
                 val hasSignature = phase2Obj.has("signature")
                 val hasSigningKey = phase2Obj.has("ed25519_public_key")
@@ -4659,7 +4667,7 @@ class TorService : Service() {
     private fun buildPhase3Ciphertext(
         peerCard: com.securelegion.models.ContactCard
     ): ByteArray {
-        // This is the existing Android/iOS 0x08 payload. Only its local persistence is new.
+        // Older clients read the flat card fields and ignore the encrypted phase marker.
         val keyManager = com.securelegion.crypto.KeyManager.getInstance(this)
         val ownContactCard = com.securelegion.models.ContactCard(
             displayName = keyManager.getUsername() ?: "Unknown",
@@ -4676,7 +4684,7 @@ class TorService : Service() {
             timestamp = System.currentTimeMillis() / 1000
         )
         return com.securelegion.crypto.RustBridge.encryptMessage(
-            plaintext = ownContactCard.toJson(),
+            plaintext = org.json.JSONObject(ownContactCard.toJson()).put("phase", 3).toString(),
             recipientX25519PublicKey = peerCard.x25519PublicKey
         )
     }
@@ -4947,52 +4955,24 @@ class TorService : Service() {
         try {
             Log.d(TAG, "Checking pending Phase 3 acknowledgments")
 
-            val candidates = loadPendingFriendRequestSnapshots().mapNotNull { request ->
+            val embeddedKey = phase2EmbeddedSenderKey(encryptedPayload) ?: return false
+            val candidates = loadPendingFriendRequestSnapshots().filter { request ->
                 val json = pendingContactJsonObject(request)
-                if (!isOutgoingPhase2AwaitingAck(request, json) || json == null) return@mapNotNull null
-                val senderKey = decodePendingX25519(json) ?: return@mapNotNull null
-                request to senderKey
+                json != null && isOutgoingPhase2AwaitingAck(request, json) &&
+                    decodePendingX25519(json)?.contentEquals(embeddedKey) == true
             }
+            if (candidates.isEmpty()) return false
 
-            if (candidates.isEmpty()) {
-                Log.d(TAG, "No eligible Phase 3 request with a peer key")
+            val plaintext = com.securelegion.crypto.RustBridge.decryptMessage(encryptedPayload, embeddedKey, ByteArray(32))
+            if (plaintext.isNullOrEmpty()) return false
+            val reply = org.json.JSONObject(plaintext)
+            if (reply.optInt("phase", -1) == 2 || reply.has("contact_card")) return false
+            val matchedContactCard = com.securelegion.models.ContactCard.fromJson(plaintext) ?: return false
+            if (!matchedContactCard.x25519PublicKey.contentEquals(embeddedKey)) return false
+            val matchedRequest = candidates.singleOrNull() ?: run {
+                Log.w(TAG, "Authenticated flat friend reply matches multiple pending Phase 3 requests")
                 return false
             }
-
-            var matchingRequest: com.securelegion.models.PendingFriendRequest? = null
-            var contactCard: com.securelegion.models.ContactCard? = null
-
-            for ((request, senderKey) in candidates) {
-                val candidateJson = com.securelegion.crypto.RustBridge.decryptMessage(
-                    encryptedPayload,
-                    senderKey,
-                    ByteArray(32) // privateKey parameter is deprecated/unused
-                )
-                if (candidateJson.isNullOrEmpty()) continue
-
-                val candidateCard = try {
-                    com.securelegion.models.ContactCard.fromJson(candidateJson)
-                } catch (e: Exception) {
-                    Log.d(TAG, "Reply did not contain a plain Phase 3 ContactCard")
-                    null
-                }
-
-                if (candidateCard != null && candidateCard.x25519PublicKey.contentEquals(senderKey)) {
-                    matchingRequest = request
-                    contactCard = candidateCard
-                    Log.d(TAG, "Matched Phase 3 ACK to pending request: ${request.displayName}")
-                    break
-                } else if (candidateCard != null) {
-                    Log.d(TAG, "Reply did not match this pending Phase 3 peer")
-                }
-            }
-
-            if (matchingRequest == null || contactCard == null) {
-                Log.d(TAG, "No Phase 3 match; continuing friend reply routing")
-                return false
-            }
-            val matchedRequest = matchingRequest
-            val matchedContactCard = contactCard
 
             Log.i(TAG, "Phase 3 ACK decrypted successfully")
             Log.i(TAG, "Friend request fully confirmed by: ${matchedContactCard.displayName}")

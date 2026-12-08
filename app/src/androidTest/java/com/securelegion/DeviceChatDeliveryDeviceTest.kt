@@ -93,6 +93,8 @@ class DeviceChatDeliveryDeviceTest {
 
     @Test fun primaryReceivesOneSystemNotification() = checkIncomingNotification(primary = true)
     @Test fun linkedReceivesOneSystemNotification() = checkIncomingNotification(primary = false)
+    @Test fun directAfterSilentHistoryReceivesOneSystemNotification() =
+        checkIncomingNotification(primary = true, historyFirst = true)
 
     @Test fun fourMiBGifSurvivesRestartExactRetryAndStorageAck(): Unit = runBlocking {
         val image = sizedAnimatedGif(4_194_304)
@@ -187,7 +189,7 @@ class DeviceChatDeliveryDeviceTest {
         } finally { db.execSQL("DELETE FROM contacts WHERE id=?", arrayOf(contactId)) }
     }
 
-    private fun checkIncomingNotification(primary: Boolean) = runBlocking {
+    private fun checkIncomingNotification(primary: Boolean, historyFirst: Boolean = false) = runBlocking {
         val manager = context.getSystemService(NotificationManager::class.java)
         org.junit.Assume.assumeTrue("Requires notification permission on the test profile", manager.areNotificationsEnabled())
         val testPrefs = "banner-test-" + enc(a).replace('/', '_')
@@ -230,6 +232,11 @@ class DeviceChatDeliveryDeviceTest {
                         while ((posted(id) != null) != present) delay(40)
                     }
                     val (id, frame) = next(body)
+                    if (historyFirst) {
+                        DeviceChatPayloadStore({ it }, linked = linked).apply(db, a, id, body, now)
+                        db.execSQL("UPDATE messages SET isDeviceSyncImported=1 WHERE messageId=?", arrayOf(id))
+                        assertNull(posted(id))
+                    }
                     val ack = receive(frame)
                     transport.acceptAcknowledgment(DeviceTransportFrame.parse(ack), sender)
                     waitFor(id, true)
