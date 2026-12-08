@@ -101,6 +101,12 @@ internal object DeviceChatDeliveryStore {
             DELETE FROM device_chat_pending_reads WHERE message_id=OLD.messageId;
             DELETE FROM device_chat_alerts WHERE message_id=OLD.messageId;
             END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS device_chat_deleted AFTER UPDATE OF status ON messages
+            WHEN NEW.status=8 BEGIN
+            DELETE FROM device_chat_waiting WHERE logical_id=NEW.messageId;
+            DELETE FROM device_chat_pending_reads WHERE message_id=NEW.messageId;
+            DELETE FROM device_chat_alerts WHERE message_id=NEW.messageId;
+            END""")
         db.execSQL("""CREATE TABLE IF NOT EXISTS device_chat_responses (
             account_ed TEXT NOT NULL, peer_device_id TEXT NOT NULL, local_device_id TEXT NOT NULL,
             wire_hash BLOB NOT NULL, wire BLOB NOT NULL, next_try_at_ms INTEGER NOT NULL,

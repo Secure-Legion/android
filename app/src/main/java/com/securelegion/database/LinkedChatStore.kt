@@ -49,6 +49,12 @@ internal class LinkedChatStore(
             DELETE FROM device_chat_pending_reads WHERE message_id=OLD.message_id;
             DELETE FROM device_chat_alerts WHERE message_id=OLD.message_id;
             END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS device_chat_linked_deleted AFTER UPDATE OF status ON linked_chat_messages
+            WHEN NEW.status=8 BEGIN
+            DELETE FROM device_chat_waiting WHERE logical_id=NEW.message_id;
+            DELETE FROM device_chat_pending_reads WHERE message_id=NEW.message_id;
+            DELETE FROM device_chat_alerts WHERE message_id=NEW.message_id;
+            END""")
         db.execSQL("CREATE TABLE IF NOT EXISTS linked_chat_reactions (" +
             "account_ed TEXT NOT NULL,target_id TEXT NOT NULL,emoji TEXT NOT NULL," +
             "removed INTEGER NOT NULL,updated_at_ms INTEGER NOT NULL," +
