@@ -7,6 +7,7 @@ import android.view.View
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.securelegion.utils.ThemedToast
+import com.securelegion.services.ChatDeliveryTrace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -76,6 +77,9 @@ class HelpActivity : BaseActivity() {
         sb.appendLine("Android: ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})")
         sb.appendLine("App: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         sb.appendLine()
+        sb.appendLine("=== Chat delivery (UTC) ===")
+        val trace = ChatDeliveryTrace.snapshot(cacheDir)
+        sb.appendLine(trace.ifEmpty { "No recorded chat delivery events." })
         sb.appendLine("=== Logcat (last 1000 lines) ===")
 
         try {
@@ -84,7 +88,6 @@ class HelpActivity : BaseActivity() {
             reader.useLines { lines ->
                 lines.filter { line ->
                     line.contains("securelegion", ignoreCase = true) ||
-                    line.contains("SecureLegion", ignoreCase = true) ||
                     line.contains("Tor", ignoreCase = false)
                 }.forEach { sb.appendLine(redactSensitive(it)) }
             }

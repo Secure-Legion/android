@@ -537,6 +537,18 @@ class DeviceChatDeliveryDeviceTest {
                         }
                     )
                     DeviceChatDeliveryStore.responseAttempt(db, received, false, now + 2_000)
+                    fun receiptDeadline() = db.query(SimpleSQLiteQuery(
+                        "SELECT next_try_at_ms FROM device_chat_responses WHERE local_device_id=? AND wire_hash=?",
+                        arrayOf(phone.deviceId, received.exactWireHash))).use {
+                        check(it.moveToFirst())
+                        it.getLong(0)
+                    }
+                    val retryAt = receiptDeadline()
+                    assertTrue(retryAt > now + 2_001)
+                    DeviceChatDeliveryStore.wakeAfterReconnect(db, sender.deviceId, now + 2_001)
+                    assertEquals(retryAt, receiptDeadline())
+                    DeviceChatDeliveryStore.wakeAfterReconnect(db, phone.deviceId, now + 2_001)
+                    assertEquals(now + 2_001, receiptDeadline())
                     assertTrue(
                         DeviceChatDeliveryStore.responses(db, phone.deviceId, now + 6_000).any {
                             it.contentEquals(received.wire)
@@ -548,8 +560,9 @@ class DeviceChatDeliveryDeviceTest {
                             it.contentEquals(received.wire)
                         }
                     )
-                    restarted.acceptAcknowledgment(received, sender, now)
-                    restarted.acceptAcknowledgment(received, sender, now)
+                    val expectedMessageId = DeviceTransportFrame.logicalId(a, sender.deviceId, original.jobId)
+                    assertEquals(expectedMessageId, restarted.acceptAcknowledgment(received, sender, now))
+                    assertEquals(expectedMessageId, restarted.acceptAcknowledgment(received, sender, now))
                     db.query(
                             SimpleSQLiteQuery(
                                 "SELECT COUNT(*) FROM device_transport_jobs WHERE local_device_id=?",

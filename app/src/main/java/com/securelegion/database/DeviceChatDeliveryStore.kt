@@ -11,6 +11,19 @@ internal object DeviceChatDeliveryStore {
     private const val DAY = 86_400_000L
     private val retry = longArrayOf(2_000, 5_000, 10_000, 30_000, 60_000, 120_000)
     fun backoff(attempts: Int) = retry[attempts.coerceIn(retry.indices)]
+
+    fun wakeAfterReconnect(db: SupportSQLiteDatabase, local: String, now: Long) {
+        val args = arrayOf<Any>(now, local, now)
+        db.beginTransaction()
+        try {
+            db.execSQL("UPDATE device_transport_jobs SET next_try_at_ms=? WHERE local_device_id=? AND next_try_at_ms>?", args)
+            db.execSQL("UPDATE device_chat_requests SET next_try_at_ms=? WHERE local_device_id=? AND next_try_at_ms>?", args)
+            db.execSQL("UPDATE device_chat_responses SET next_try_at_ms=? WHERE local_device_id=? AND next_try_at_ms>? AND expires_at_ms>?",
+                arrayOf<Any>(*args, now))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
     private fun account(bytes: ByteArray) = Base64.getEncoder().encodeToString(bytes)
 
     fun hasSlot(db: SupportSQLiteDatabase, account: String, peer: String, size: Int): Boolean =
@@ -172,12 +185,12 @@ internal object DeviceChatDeliveryStore {
             if (ack.kind == DeviceTransportFrame.Kind.ACCOUNT_STORAGE_ACK) 1 else 0, now + 7 * DAY))
     }
 
-    fun alreadySettled(db: SupportSQLiteDatabase, ack: DeviceTransportFrame): Boolean =
-        db.query(SimpleSQLiteQuery("""SELECT 1 FROM device_chat_settled
+    fun settledMessageId(db: SupportSQLiteDatabase, ack: DeviceTransportFrame): String? =
+        db.query(SimpleSQLiteQuery("""SELECT logical_id FROM device_chat_settled
             WHERE account_ed=? AND peer_device_id=? AND local_device_id=? AND job_id=?
             AND session_id=? AND counter=? AND wire_hash=?""", arrayOf(account(ack.senderAccount),
             ack.senderDeviceId, ack.recipientDeviceId, ack.jobId, ack.sessionId, ack.counter,
-            ack.payload))).use { it.moveToFirst() }
+            ack.payload))).use { if (it.moveToFirst()) it.getString(0) else null }
 
     fun prune(db: SupportSQLiteDatabase, now: Long) {
         DeviceLegacyTextRelay.prune(db, now)

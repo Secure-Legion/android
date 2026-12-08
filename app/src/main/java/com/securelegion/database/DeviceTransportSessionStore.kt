@@ -759,7 +759,7 @@ internal class DeviceTransportSessionStore(
     }
 
     fun acceptAcknowledgment(frame: DeviceTransportFrame, identity: LocalDeviceIdentity,
-                             nowMs: Long = System.currentTimeMillis()) {
+                             nowMs: Long = System.currentTimeMillis()): String {
         require(frame.version == 2 && frame.kind in listOf(
             DeviceTransportFrame.Kind.DEVICE_STORAGE_ACK,
             DeviceTransportFrame.Kind.ACCOUNT_STORAGE_ACK) &&
@@ -784,9 +784,9 @@ internal class DeviceTransportSessionStore(
                 c.getLong(2) == frame.counter && c.getBlob(3).contentEquals(frame.payload))
                 c.getString(0) else null }
             if (logicalId == null) {
-                require(DeviceChatDeliveryStore.alreadySettled(db, frame)) { "Invalid transport acknowledgment" }
+                val settled = requireNotNull(DeviceChatDeliveryStore.settledMessageId(db, frame)) { "Invalid transport acknowledgment" }
                 db.setTransactionSuccessful()
-                return
+                return settled
             }
             DeviceChatDeliveryStore.rememberAck(db, frame, logicalId, nowMs)
             db.execSQL("""DELETE FROM device_transport_jobs WHERE account_ed=? AND peer_device_id=?
@@ -819,6 +819,7 @@ internal class DeviceTransportSessionStore(
             DeviceTransportEpochStore.reap(db, frame.senderAccount,
                 frame.senderDeviceId, identity.deviceId)
             db.setTransactionSuccessful()
+            return logicalId
         } finally { db.endTransaction() }
     }
 

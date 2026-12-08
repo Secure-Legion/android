@@ -35,7 +35,7 @@ internal object DirectMessageNotifications {
 
     /** Read the committed row after pending edits, removals and read state have been applied. */
     fun showCommitted(context: Context, db: SupportSQLiteDatabase, primary: Boolean,
-                      messageId: String, decrypt: (String) -> String) {
+                      messageId: String, decrypt: (String) -> String): ChatDeliveryTrace.Event {
         val sql = if (primary) """
             SELECT c.id, COALESCE(c.nickname,c.displayName), m.messageType, m.encryptedContent
             FROM messages m JOIN contacts c ON c.id=m.contactId
@@ -46,8 +46,8 @@ internal object DirectMessageNotifications {
             FROM linked_chat_messages m JOIN linked_chat_contacts c ON c.account_ed=m.account_ed
             WHERE m.message_id=? AND m.sent_by_me=0 AND m.read=0 AND m.status<>8 AND c.blocked=0
         """
-        db.query(SimpleSQLiteQuery(sql, arrayOf(messageId))).use { row ->
-            if (!row.moveToFirst()) return
+        return db.query(SimpleSQLiteQuery(sql, arrayOf(messageId))).use { row ->
+            if (!row.moveToFirst()) return ChatDeliveryTrace.Event.NO_UNREAD_MESSAGE
             val contactId = if (primary) row.getLong(0) else null
             val linkedAccount = if (primary) null else row.getString(0)
             val sender = row.getString(1)
@@ -64,18 +64,23 @@ internal object DirectMessageNotifications {
         }
     }
 
-    fun showPrimary(context: Context, messageId: String, contactId: Long, sender: String, text: String) =
-        post(context, messageId, contactId, null, sender) { text }
+    fun showPrimary(context: Context, messageId: String, contactId: Long, sender: String, text: String) {
+        val outcome = post(context, messageId, contactId, null, sender) { text }
+        ChatDeliveryTrace.record(context.cacheDir, outcome, messageId)
+    }
 
     private fun post(context: Context, messageId: String, contactId: Long?, linkedAccount: String?,
-                     sender: String, preview: () -> String) {
+                     sender: String, preview: () -> String): ChatDeliveryTrace.Event {
         val manager = context.getSystemService(NotificationManager::class.java)
         val prefs = context.getSharedPreferences("notifications_prefs", Context.MODE_PRIVATE)
-        if (!manager.areNotificationsEnabled() || !prefs.getBoolean("notifications_enabled", true)) return
-        if (contactId != null && (ChatActivity.visibleContactId == contactId ||
-                context.getSharedPreferences("muted_contacts", Context.MODE_PRIVATE)
-                    .getBoolean("muted_$contactId", false))) return
-        if (linkedAccount != null && LinkedMessengerActivity.visibleAccount == linkedAccount) return
+        if (!manager.areNotificationsEnabled() || !prefs.getBoolean("notifications_enabled", true) ||
+            manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE)
+            return ChatDeliveryTrace.Event.NOTIFICATIONS_DISABLED
+        if ((contactId != null && ChatActivity.visibleContactId == contactId) ||
+            (linkedAccount != null && LinkedMessengerActivity.visibleAccount == linkedAccount))
+            return ChatDeliveryTrace.Event.CHAT_OPEN
+        if (contactId != null && context.getSharedPreferences("muted_contacts", Context.MODE_PRIVATE)
+                .getBoolean("muted_$contactId", false)) return ChatDeliveryTrace.Event.MUTED
 
         val thread = contactId?.toString() ?: "linked_$linkedAccount"
         val needsLock = contactId != null && SessionManager.isLocked(context) &&
@@ -116,5 +121,6 @@ internal object DirectMessageNotifications {
             .setGroup("MESSAGES_$thread")
         if (!prefs.getBoolean("sound_enabled", true)) notification.setSilent(true)
         manager.notify(messageId, 1, notification.build())
+        return ChatDeliveryTrace.Event.NOTIFICATION_POSTED
     }
 }
