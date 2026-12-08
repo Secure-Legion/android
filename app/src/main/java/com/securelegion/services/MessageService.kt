@@ -1047,7 +1047,7 @@ class MessageService(private val context: Context) {
             }.getOrNull()
             val voiceRoster = DeviceRosterStore(database)
             if (voiceAccount?.size == 32 &&
-                voiceRoster.fetchSignedRoster(voiceAccount) != null) {
+                (voiceRoster.fetchSignedRoster(voiceAccount) != null || voiceRoster.expectsIndependentChat(voiceAccount))) {
                 require(durationSeconds in 1..600 && audioBytes.isNotEmpty() &&
                     audioBytes.size <= 5 * 1024 * 1024)
                 val body = ByteArray(4 + audioBytes.size)
@@ -1273,7 +1273,7 @@ class MessageService(private val context: Context) {
             }.getOrNull()
             val imageRoster = DeviceRosterStore(database)
             if (imageAccount?.size == 32 &&
-                imageRoster.fetchSignedRoster(imageAccount) != null) {
+                (imageRoster.fetchSignedRoster(imageAccount) != null || imageRoster.expectsIndependentChat(imageAccount))) {
                 val body = Base64.decode(imageBase64, Base64.NO_WRAP)
                 try {
                     require(body.size in 1..4 * 1024 * 1024)
@@ -2272,7 +2272,7 @@ class MessageService(private val context: Context) {
             }.getOrNull()
             val roster = DeviceRosterStore(database)
             if (contactAccount?.size == 32 &&
-                roster.fetchSignedRoster(contactAccount) != null) {
+                (roster.fetchSignedRoster(contactAccount) != null || roster.expectsIndependentChat(contactAccount))) {
                 require(relay == null) { "Contact now uses independently authorized devices" }
                 require(!isEditMessage) { "C0 edit control is not available" }
                 val original = replyToMessageId?.let {

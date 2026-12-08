@@ -91,7 +91,8 @@ internal class DeviceRosterAuthority(private val store: DeviceRosterStore) {
                 .put("ml_kem_public", entry.getString("ml_kem_public"))
                 .put("name", entry.getString("name")))
         }
-        require(ownerMatches && entries.length() in 1..7)
+        require(ownerMatches)
+        require(entries.length() in 1..2) { "This account already has three devices. Remove a device before linking another." }
         val seed = keyManager.getSigningKeyBytes()
         try {
             require(seed.size == 32)

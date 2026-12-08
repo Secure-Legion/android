@@ -44,6 +44,14 @@ class DeviceRosterStore(private val database: SecureLegionDatabase) {
             it.getBlob(1), it.getString(2)) else null }
     }
 
+    fun expectsIndependentChat(account: ByteArray): Boolean {
+        val key = Base64.encodeToString(account, Base64.NO_WRAP)
+        return database.openHelper.readableDatabase.query(SimpleSQLiteQuery(
+            "SELECT 1 FROM device_chat_known_rosters WHERE account_ed=? UNION ALL " +
+            "SELECT 1 FROM device_roster_contact_bootstrap WHERE contact_account=? AND acked=1 LIMIT 1",
+            arrayOf(key,key))).use { it.moveToFirst() }
+    }
+
     fun fetchSignedRoster(pinnedAccount: ByteArray): ByteArray? {
         require(pinnedAccount.size == 32)
         val account = Base64.encodeToString(pinnedAccount, Base64.NO_WRAP)
@@ -235,7 +243,8 @@ class DeviceRosterStore(private val database: SecureLegionDatabase) {
                 for (table in arrayOf("device_transport_epochs", "device_transport_sessions",
                     "device_transport_jobs", "device_transport_receipts",
                     "device_transport_skipped_keys", "device_chat_responses",
-                    "device_chat_requests", "device_chat_settled", "device_chat_repairs", "device_legacy_text_relay")) {
+                    "device_chat_requests", "device_chat_settled", "device_chat_repairs",
+                    "device_chat_waiting", "device_chat_inbox_peers", "device_chat_inbox_transfers", "device_legacy_text_relay")) {
                     db.execSQL("DELETE FROM $table WHERE account_ed = ? AND peer_device_id = ?",
                         arrayOf(account, removed))
                 }

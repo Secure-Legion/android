@@ -33,6 +33,23 @@ class FriendRequestPhase2CorrelationTest {
     }
 
     @Test
+    fun signedOriginalInviteAndNonceSelectOnlyTheRequestThatWasSent() {
+        val old = Phase2PendingCandidate("old", PEER_ONION, PEER_TOKEN, "old-nonce")
+        val current = Phase2PendingCandidate("current", PEER_ONION, PEER_TOKEN, "current-nonce")
+        val candidates = listOf(old, current)
+        // The responder's advertised card now has OTHER_TOKEN. Its verified reply
+        // echoes PEER_TOKEN and the nonce from the actual invitation.
+        val selected = selectExactPhase2Candidate(PEER_ONION, OTHER_TOKEN, candidates, "current-nonce", PEER_TOKEN)
+        assertEquals(Phase2CandidateSelection.Matched("current"), selected)
+        assertSame(Phase2CandidateSelection.NoMatch,
+            selectExactPhase2Candidate(PEER_ONION, PEER_TOKEN, candidates, "current-nonce", OTHER_TOKEN))
+        assertSame(Phase2CandidateSelection.NoMatch,
+            selectExactPhase2Candidate(PEER_ONION, PEER_TOKEN, candidates, "other-nonce"))
+        assertSame(Phase2CandidateSelection.AmbiguousMatch,
+            selectExactPhase2Candidate(PEER_ONION, PEER_TOKEN, candidates))
+    }
+
+    @Test
     fun authenticatedCardWithWrongInviteToken_isRejected() {
         val result = selectExactPhase2Candidate(
             authenticatedFriendRequestOnion = PEER_ONION,

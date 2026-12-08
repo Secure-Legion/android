@@ -62,6 +62,7 @@ internal class DeviceChatPayloadStore(
                 "C0 message identity conflict"
             }
             controls.drainForMessage(db, senderAccount, nowMs)
+            onMessageInserted()
             return false
         }
         val content: String
@@ -126,12 +127,12 @@ internal class DeviceChatPayloadStore(
             else -> error("Validated above")
         }
         if (linked != null) {
-            val inserted = linked.insertDirect(db, senderAccount,
+            linked.insertDirect(db, senderAccount,
                 logicalId, content, messageType, timestamp, mediaPath,
                 duration, replyTo, sticker,
                 if (ttl == 0L) null else ttl.toDouble() / 1_000.0)
             controls.drainForMessage(db, senderAccount, nowMs)
-            if (inserted) onMessageInserted()
+            onMessageInserted()
             return false
         }
         db.execSQL("INSERT INTO messages " +

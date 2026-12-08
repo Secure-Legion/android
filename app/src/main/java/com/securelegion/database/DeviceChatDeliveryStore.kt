@@ -1,5 +1,6 @@
 package com.securelegion.database
 
+import com.securelegion.crypto.LocalDeviceIdentity
 import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.securelegion.sync.DeviceTransportFrame
@@ -12,8 +13,94 @@ internal object DeviceChatDeliveryStore {
     fun backoff(attempts: Int) = retry[attempts.coerceIn(retry.indices)]
     private fun account(bytes: ByteArray) = Base64.getEncoder().encodeToString(bytes)
 
+    fun hasSlot(db: SupportSQLiteDatabase, account: String, peer: String, size: Int): Boolean =
+        db.query(SimpleSQLiteQuery("""SELECT COUNT(*) < 256
+            AND COALESCE(SUM(length(COALESCE(wire,plaintext))),0)+?1 <= 67108864
+            AND COUNT(CASE WHEN account_ed=?2 AND peer_device_id=?3 THEN 1 END) < 16
+            AND COALESCE(SUM(CASE WHEN account_ed=?2 AND peer_device_id=?3 THEN length(COALESCE(wire,plaintext)) END),0)+?1 <= 16777216
+            FROM device_transport_jobs""", arrayOf(size + 2048, account, peer))).use { it.moveToFirst() && it.getInt(0) == 1 }
+
+    fun stageTargets(
+        db: SupportSQLiteDatabase, account: String, local: String, sessions: Map<String, ByteArray?>,
+        job: ByteArray, logical: String, body: ByteArray, now: Long
+    ) {
+        val targets = sessions.ifEmpty { mapOf("" to null) }
+        for ((peer, session) in targets) {
+            if (session != null && hasSlot(db, account, peer, body.size)) {
+                db.execSQL("""INSERT INTO device_transport_jobs(account_ed,peer_device_id,local_device_id,
+                    job_id,logical_id,session_id,plaintext,created_at_ms) VALUES (?,?,?,?,?,?,?,?)""",
+                    arrayOf(account, peer, local, job, logical, session, body, now))
+                continue
+            }
+            // A missing signed roster can expand to eight devices on an older account.
+            val copies = if (peer.isEmpty()) 8 else 1
+            val fits = db.query(SimpleSQLiteQuery(
+                """SELECT COALESCE(SUM(CASE WHEN peer_device_id='' THEN 8 ELSE 1 END),0)+? <= 4096 AND
+                    COALESCE(SUM(length(plaintext)*(CASE WHEN peer_device_id='' THEN 8 ELSE 1 END)),0)+? <= 67108864
+                    FROM device_chat_waiting""", arrayOf(copies, body.size.toLong() * copies)
+            )).use { it.moveToFirst() && it.getInt(0) == 1 }
+            check(fits) { "Offline device delivery storage is full" }
+            db.execSQL("INSERT INTO device_chat_waiting VALUES (?,?,?,?,?,?,?)",
+                arrayOf(account, peer, local, job, logical, body, now))
+        }
+    }
+
+    fun stageReadBatch(database: SecureLegionDatabase, roster: DeviceRosterStore, localAccount: ByteArray, identity: LocalDeviceIdentity, now: Long) {
+        val db = database.openHelper.writableDatabase
+        val targets = db.query(SimpleSQLiteQuery("""SELECT p.account_ed FROM device_chat_pending_reads p
+            JOIN device_rosters r ON r.accountEd=p.account_ed GROUP BY p.account_ed ORDER BY MIN(p.rowid) LIMIT 8""")).use { c ->
+            buildList { while (c.moveToNext()) add(c.getString(0)) }
+        }
+        for (account in targets) {
+            val recipient = Base64.getDecoder().decode(account)
+            val peers = roster.listAuthorizedDevices(recipient).filter { it.capabilities and 1 != 0 && it.expiresAtMs > now }
+            if (peers.isEmpty()) continue
+            val sessions = DeviceTransportSessionStore(database,roster)
+            val routes = peers.associate { it.deviceId to sessions.chatSession(localAccount, recipient, it.deviceId, identity, now) }
+            db.beginTransaction()
+            try {
+                val ids = db.query(SimpleSQLiteQuery("SELECT message_id FROM device_chat_pending_reads WHERE account_ed=? ORDER BY rowid LIMIT 128",
+                    arrayOf(account))).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+                if (ids.isNotEmpty() && peers.all { roster.isAuthorized(recipient,it.deviceId,1,now) }) {
+                    val json = org.json.JSONObject().put("target_message_ids",org.json.JSONArray(ids)).toString().toByteArray(Charsets.UTF_8)
+                    val envelope = java.nio.ByteBuffer.allocate(14+json.size).put(1.toByte()).putLong(now).putInt(0).put(0x15.toByte()).put(json).array()
+                    val job = DeviceTransportFrame.randomId()
+                    stageTargets(db,account,identity.deviceId,routes,job,DeviceTransportFrame.logicalId(localAccount,identity.deviceId,job),envelope,now)
+                    for (id in ids) db.execSQL("DELETE FROM device_chat_pending_reads WHERE account_ed=? AND message_id=?", arrayOf(account,id))
+                }
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
+        }
+    }
+
     fun createTables(db: SupportSQLiteDatabase) {
         DeviceLegacyTextRelay.create(db)
+        db.execSQL("""CREATE TABLE IF NOT EXISTS device_chat_pending_reads (
+            account_ed TEXT NOT NULL,message_id TEXT NOT NULL PRIMARY KEY)""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS device_chat_known_rosters (account_ed TEXT NOT NULL PRIMARY KEY)""")
+        db.execSQL("INSERT OR IGNORE INTO device_chat_known_rosters SELECT accountEd FROM device_rosters")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS device_chat_remember_roster AFTER INSERT ON device_rosters BEGIN
+            INSERT OR IGNORE INTO device_chat_known_rosters VALUES(NEW.accountEd); END""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS device_chat_waiting (
+            account_ed TEXT NOT NULL,peer_device_id TEXT NOT NULL,local_device_id TEXT NOT NULL,
+            job_id BLOB NOT NULL,logical_id TEXT NOT NULL,plaintext BLOB NOT NULL,created_at_ms INTEGER NOT NULL,
+            PRIMARY KEY(account_ed,peer_device_id,local_device_id,job_id))""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS device_chat_inbox_peers (
+            account_ed TEXT NOT NULL,peer_device_id TEXT NOT NULL,PRIMARY KEY(account_ed,peer_device_id))""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS device_chat_inbox_transfers (
+            account_ed TEXT NOT NULL,peer_device_id TEXT NOT NULL,local_device_id TEXT NOT NULL,
+            digest BLOB NOT NULL, job_id BLOB NOT NULL,PRIMARY KEY(account_ed,peer_device_id,local_device_id,digest))""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS device_chat_inbox_job_removed AFTER DELETE ON device_transport_jobs BEGIN
+            DELETE FROM device_chat_inbox_transfers WHERE account_ed=OLD.account_ed AND peer_device_id=OLD.peer_device_id
+            AND local_device_id=OLD.local_device_id AND job_id=OLD.job_id; END""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS device_chat_alerts (
+            message_id TEXT PRIMARY KEY NOT NULL, posted INTEGER NOT NULL DEFAULT 0,
+            retry_at_ms INTEGER NOT NULL DEFAULT 0)""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS device_chat_prune_outgoing AFTER DELETE ON messages BEGIN
+            DELETE FROM device_chat_waiting WHERE logical_id=OLD.messageId;
+            DELETE FROM device_chat_pending_reads WHERE message_id=OLD.messageId;
+            DELETE FROM device_chat_alerts WHERE message_id=OLD.messageId;
+            END""")
         db.execSQL("""CREATE TABLE IF NOT EXISTS device_chat_responses (
             account_ed TEXT NOT NULL, peer_device_id TEXT NOT NULL, local_device_id TEXT NOT NULL,
             wire_hash BLOB NOT NULL, wire BLOB NOT NULL, next_try_at_ms INTEGER NOT NULL,

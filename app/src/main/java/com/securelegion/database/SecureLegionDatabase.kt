@@ -1659,6 +1659,7 @@ abstract class SecureLegionDatabase : RoomDatabase() {
 
                     override fun onOpen(db: SupportSQLiteDatabase) {
                         super.onOpen(db)
+                        DeviceChatDeliveryStore.createTables(db)
                         createDeviceReactionCaptureTriggers(db)
 
                         Log.i(TAG, "Database opened")
