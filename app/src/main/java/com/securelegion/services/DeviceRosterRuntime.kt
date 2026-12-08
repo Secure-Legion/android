@@ -3,6 +3,7 @@ package com.securelegion.services
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import com.securelegion.crypto.KeyManager
 import com.securelegion.crypto.LinkedProfileCredentialStore
@@ -10,6 +11,7 @@ import com.securelegion.crypto.LinkedProfileContentCrypto
 import com.securelegion.crypto.LocalDeviceIdentity
 import com.securelegion.crypto.RustBridge
 import com.securelegion.database.DeviceRosterStore
+import com.securelegion.database.DeviceChatDeliveryStore
 import com.securelegion.database.DelegatedGroupReceiver
 import com.securelegion.database.DelegatedGroupProofExchange
 import com.securelegion.database.DelegatedGroupRootApproval
@@ -61,6 +63,8 @@ import kotlinx.coroutines.withContext
 internal class DeviceRosterRuntime(private val context: Context) {
     private var job: Job? = null
     private var directArti = false
+    private val listener = DeviceOnionListener { RustBridge.stopDeviceOnionListener() }
+    private var lastChatWakeMs = -30_000L
     private var nextProofScanMs = 0L
     private var nextAccountAckScanMs = 0L
     private var proofScanCursor = ""
@@ -70,16 +74,37 @@ internal class DeviceRosterRuntime(private val context: Context) {
         if (job?.isActive == true) return
         this.directArti = directArti
         job = scope.launch(Dispatchers.IO) {
-            while (isActive) {
-                if (!SessionManager.isUnlocked(context) ||
-                    !networkReady()) {
-                    delay(2_000)
-                    continue
+            var bufferingWhileLocked = false
+            try {
+                while (isActive) {
+                    val connected = networkReady()
+                    if (!connected || !SessionManager.isUnlocked(context)) {
+                        val buffering = listener.whileLocked(connected, System.currentTimeMillis())
+                        if (buffering && !bufferingWhileLocked) {
+                            ChatDeliveryTrace.record(context.cacheDir, ChatDeliveryTrace.ListenerEvent.BUFFERING_WHILE_LOCKED)
+                        }
+                        bufferingWhileLocked = buffering
+                        delay(1_000)
+                        continue
+                    }
+                    if (bufferingWhileLocked) {
+                        ChatDeliveryTrace.record(context.cacheDir, ChatDeliveryTrace.ListenerEvent.APP_UNLOCKED)
+                        bufferingWhileLocked = false
+                    }
+                    try { runAuthorizedSession() }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: Exception) {
+                        listener.close()
+                        Log.w(TAG, "Device roster runtime unavailable: ${e.message}")
+                    }
+                    // Lock releases the profile, ratchets and workers. Keep the advertised
+                    // address and its bounded ciphertext queue until the next authenticated session.
+                    if (SessionManager.isUnlocked(context)) {
+                        listener.close()
+                        delay(5_000)
+                    }
                 }
-                try { runAuthorizedSession() }
-                catch (e: Exception) { Log.w(TAG, "Device roster runtime unavailable: ${e.message}") }
-                delay(5_000)
-            }
+            } finally { listener.close() }
         }
     }
 
@@ -152,6 +177,11 @@ internal class DeviceRosterRuntime(private val context: Context) {
             val chatPayloads = DeviceChatPayloadStore(
                 if (primary) keyManager::encryptDeviceSyncContent else linkedCrypto!!::encryptText,
                 mediaFiles::storeRaw, linkedChat)
+            val uptime = SystemClock.elapsedRealtime()
+            if (uptime - lastChatWakeMs >= 30_000L && roster.isLocalAuthorized(account, identity.deviceId, 1)) {
+                DeviceChatDeliveryStore.wakeAfterReconnect(database.openHelper.writableDatabase, identity.deviceId, System.currentTimeMillis())
+                lastChatWakeMs = uptime
+            }
             val chat = DeviceChatTransportRuntime(context, database, roster, transport, chatPayloads,
                 account, identity, primary, if (primary) keyManager::decryptMessageContent else linkedCrypto!!::decryptText,
                 livePublisher::readChatMedia) {
@@ -170,9 +200,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
             val lastHelloMs = HashMap<String, Long>()
             val lastGroupPrepareMs = HashMap<String, Long>()
             val receiptVerifier = DeviceEnrollmentReceiptVerifier(roster)
-            val onion = identity.withTorServiceSeed { RustBridge.createDeviceOnionService(it) }
-            check(onion == identity.onionAddress)
-            check(RustBridge.startDeviceOnionListener())
+            openListener(roster, account, identity)
             val controlJob = SupervisorJob(kotlin.coroutines.coroutineContext[Job])
             val contactJob = SupervisorJob(kotlin.coroutines.coroutineContext[Job])
             val controlQueue = DeviceSyncControlQueue(
@@ -568,7 +596,6 @@ internal class DeviceRosterRuntime(private val context: Context) {
                 withContext(NonCancellable) { controlJob.cancelAndJoin() }
                 withContext(NonCancellable) { contactJob.cancelAndJoin() }
                 syncHost.close()
-                RustBridge.stopDeviceOnionListener()
                 DeviceEnrollmentOwnerCoordinator.cancel()
             }
         } finally { linkedCrypto?.close(); identity.close() }
@@ -581,8 +608,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
         val receiver = DelegatedGroupReceiver(database)
         val delivery = DelegatedGroupDeliveryStore(database)
         val messages = DelegatedGroupMessageOutbox(database)
-        val onion = identity.withTorServiceSeed { RustBridge.createDeviceOnionService(it) }
-        check(onion == identity.onionAddress && RustBridge.startDeviceOnionListener())
+        openListener(roster, account, identity)
         val chatJob = CoroutineScope(kotlin.coroutines.coroutineContext).launch(Dispatchers.IO) { chat.run() }
         try {
             var nextSendMs = 0L
@@ -614,7 +640,18 @@ internal class DeviceRosterRuntime(private val context: Context) {
             }
         } finally {
             withContext(NonCancellable) { chatJob.cancelAndJoin() }
-            RustBridge.stopDeviceOnionListener()
+        }
+    }
+
+    private fun openListener(roster: DeviceRosterStore, account: ByteArray, identity: LocalDeviceIdentity) {
+        check(SessionManager.isUnlocked(context))
+        val grant = roster.listAuthorizedDevices(account).firstOrNull {
+            it.isSelf && it.deviceId == identity.deviceId && it.onion == identity.onionAddress &&
+                it.expiresAtMs > System.currentTimeMillis()
+        } ?: error("Installation has no current listener grant")
+        listener.open(account, identity.onionAddress, grant.expiresAtMs) {
+            val onion = identity.withTorServiceSeed { RustBridge.createDeviceOnionService(it) }
+            check(onion == identity.onionAddress && RustBridge.startDeviceOnionListener())
         }
     }
 

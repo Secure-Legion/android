@@ -16,7 +16,6 @@ import com.securelegion.sync.DeviceChatPayloadStore
 import com.securelegion.sync.DeviceTransportFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -36,6 +35,7 @@ internal class DeviceChatTransportRuntime(
 ) {
     private val db get() = database.openHelper.writableDatabase
     private val activeSends = ConcurrentHashMap.newKeySet<String>()
+    private val activeHandshakes = ConcurrentHashMap.newKeySet<String>()
     private val activeReplies = ConcurrentHashMap.newKeySet<String>()
     private var pruneAt = 0L
     private var readAt = 0L
@@ -72,9 +72,13 @@ internal class DeviceChatTransportRuntime(
                 scope.launch {
                     try { if (active() && roster.authorizedPeer(frame.senderAccount, frame.senderDeviceId, 1)?.onion == peer.onion) {
                         val written = RustBridge.replyDeviceChatFrame(handle, wire)
+                        traceReceipt(response, written)
                         if (written) DeviceChatDeliveryStore.responseAttempt(db, response, true, System.currentTimeMillis())
                     } } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { Log.w(TAG, "Inline receipt deferred: ${e.message}") }
+                    catch (e: Exception) {
+                        traceReceipt(response, false)
+                        Log.w(TAG, "Inline receipt deferred: ${e.message}")
+                    }
                 }
             }
         }
@@ -94,20 +98,42 @@ internal class DeviceChatTransportRuntime(
             DeviceTransportFrame.Kind.PREKEY -> transport.acceptPrekey(frame, identity)
             DeviceTransportFrame.Kind.DATA -> {
                 var changed = false
-                val reply = transport.acceptData(frame, identity, { transaction, logical, body ->
-                    val ready = payloads.apply(transaction, frame.senderAccount, logical, body) {
-                        transaction.execSQL("INSERT OR IGNORE INTO device_chat_alerts(message_id) VALUES (?)",
-                            arrayOf(logical))
-                    }
-                    changed = true
-                    ready
-                }, allowRepair = inline)
-                drainAlerts()
+                var storedMessage: String? = null
+                val incoming = DeviceTransportFrame.logicalId(frame.senderAccount, frame.senderDeviceId, frame.jobId)
+                ChatDeliveryTrace.record(context.cacheDir, ChatDeliveryTrace.Event.RECEIVED, incoming)
+                val reply = try {
+                    transport.acceptData(frame, identity, { transaction, logical, body ->
+                        val ready = payloads.apply(transaction, frame.senderAccount, logical, body) {
+                            transaction.execSQL("INSERT OR IGNORE INTO device_chat_alerts(message_id) VALUES (?)",
+                                arrayOf(logical))
+                            storedMessage = logical
+                        }
+                        changed = true
+                        ready
+                    }, allowRepair = inline)
+                } catch (e: Exception) {
+                    ChatDeliveryTrace.record(context.cacheDir, ChatDeliveryTrace.Event.RECEIVE_FAILED, incoming)
+                    throw e
+                }
+                storedMessage?.let { ChatDeliveryTrace.record(context.cacheDir, ChatDeliveryTrace.Event.STORED, it) }
+                if (!changed) {
+                    val kind = DeviceTransportFrame.parse(reply).kind
+                    val event = if (kind == DeviceTransportFrame.Kind.BOOTSTRAP_NEEDED)
+                        ChatDeliveryTrace.Event.SESSION_NEEDED else ChatDeliveryTrace.Event.REPLAY
+                    ChatDeliveryTrace.record(context.cacheDir, event, incoming)
+                }
                 if (changed) refresh(frame.senderAccount)
+                // The authenticated inline reply can proceed while Android posts the durable alert.
+                if (storedMessage != null) scope.launch {
+                    try { drainAlerts() }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { Log.w(TAG, "Stored notification awaits retry", e) }
+                }
                 return reply
             }
             DeviceTransportFrame.Kind.DEVICE_STORAGE_ACK, DeviceTransportFrame.Kind.ACCOUNT_STORAGE_ACK -> {
-                transport.acceptAcknowledgment(frame, identity)
+                val messageId = transport.acceptAcknowledgment(frame, identity)
+                ChatDeliveryTrace.record(context.cacheDir, ChatDeliveryTrace.Event.RECEIPT_ACCEPTED, messageId)
                 refresh(frame.senderAccount)
                 Log.i(TAG, "C0 ACK committed kind=${frame.kind} job=${tag(frame)}")
             }
@@ -132,9 +158,11 @@ internal class DeviceChatTransportRuntime(
         }
         for (id in pending) {
             try {
-                DirectMessageNotifications.showCommitted(context, db, primary, id, decrypt)
+                val outcome = DirectMessageNotifications.showCommitted(context, db, primary, id, decrypt)
+                ChatDeliveryTrace.record(context.cacheDir, outcome, id)
                 db.execSQL("UPDATE device_chat_alerts SET posted=1 WHERE message_id=?", arrayOf(id))
             } catch (e: Exception) {
+                ChatDeliveryTrace.record(context.cacheDir, ChatDeliveryTrace.Event.NOTIFICATION_RETRY, id)
                 db.execSQL("UPDATE device_chat_alerts SET retry_at_ms=? WHERE message_id=?", arrayOf(now + 30_000L, id))
             }
         }
@@ -146,14 +174,19 @@ internal class DeviceChatTransportRuntime(
         for (wire in DeviceChatDeliveryStore.responses(db, identity.deviceId, now)) {
             val frame = DeviceTransportFrame.parse(wire)
             dispatch(scope, activeReplies, frame, 3) { onion ->
-                val written = RustBridge.sendDeviceOnionFrame(onion, wire)
-                DeviceChatDeliveryStore.responseAttempt(db, frame, written, System.currentTimeMillis())
+                var written = false
+                try {
+                    written = RustBridge.sendDeviceOnionFrame(onion, wire)
+                } finally {
+                    traceReceipt(frame, written)
+                    DeviceChatDeliveryStore.responseAttempt(db, frame, written, System.currentTimeMillis())
+                }
             }
         }
     }
 
     private fun outgoing(scope: CoroutineScope) {
-        if (activeSends.size >= 4) return
+        if (activeSends.size >= 4 && activeHandshakes.size >= 2) return
         val now = System.currentTimeMillis()
         if (now >= readAt) {
             readAt = now + 1000
@@ -165,10 +198,20 @@ internal class DeviceChatTransportRuntime(
         }
         for (pending in transport.dueSends(identity)) {
             val frame = DeviceTransportFrame.parse(pending.wire)
-            dispatch(scope, activeSends, frame, 4) { onion ->
+            val handshake = frame.kind == DeviceTransportFrame.Kind.SESSION_REQUEST
+            dispatch(scope, if (handshake) activeHandshakes else activeSends, frame, if (handshake) 2 else 4) { onion ->
                 transport.recordSendAttempt(frame.wire)
+                val logical = if (handshake) null else DeviceTransportFrame.logicalId(frame.senderAccount, frame.senderDeviceId, frame.jobId)
+                logical?.let { ChatDeliveryTrace.record(context.cacheDir, ChatDeliveryTrace.Event.SEND_STARTED, it) }
                 val at = SystemClock.elapsedRealtime()
-                val reply = RustBridge.sendDeviceChatFrame(onion, frame.wire, identity.sign(frame.replyOffer()))
+                val reply = try {
+                    RustBridge.sendDeviceChatFrame(onion, frame.wire, identity.sign(frame.replyOffer()))
+                } catch (e: Exception) {
+                    logical?.let { ChatDeliveryTrace.record(context.cacheDir, ChatDeliveryTrace.Event.SEND_RETRY, it) }
+                    throw e
+                }
+                logical?.let { ChatDeliveryTrace.record(context.cacheDir,
+                    if (reply != null) ChatDeliveryTrace.Event.SEND_WRITTEN else ChatDeliveryTrace.Event.SEND_RETRY, it) }
                 Log.d(TAG, "C0 send kind=${frame.kind} job=${tag(frame)} elapsed_ms=${SystemClock.elapsedRealtime()-at} written=${reply != null}")
                 if (reply != null && reply.isNotEmpty() && active()) {
                     val response = DeviceTransportFrame.parse(reply)
@@ -199,5 +242,13 @@ internal class DeviceChatTransportRuntime(
     }
 
     private fun tag(frame: DeviceTransportFrame) = frame.jobId.take(4).joinToString("") { "%02x".format(it) }
+
+    private fun traceReceipt(frame: DeviceTransportFrame, written: Boolean) {
+        if (frame.kind == DeviceTransportFrame.Kind.DEVICE_STORAGE_ACK || frame.kind == DeviceTransportFrame.Kind.ACCOUNT_STORAGE_ACK) {
+            val logical = DeviceTransportFrame.logicalId(frame.recipientAccount, frame.recipientDeviceId, frame.jobId)
+            ChatDeliveryTrace.record(context.cacheDir,
+                if (written) ChatDeliveryTrace.Event.RECEIPT_WRITTEN else ChatDeliveryTrace.Event.RECEIPT_RETRY, logical)
+        }
+    }
     private companion object { const val TAG = "DeviceChatTransport" }
 }

@@ -6,6 +6,7 @@ import androidx.sqlite.db.SimpleSQLiteQuery
 import com.securelegion.crypto.KeyManager
 import com.securelegion.crypto.LocalDeviceIdentity
 import com.securelegion.database.entities.Contact
+import com.securelegion.services.ChatDeliveryTrace
 import com.securelegion.sync.DeviceTransportFrame
 import java.io.File
 
@@ -112,8 +113,9 @@ internal class DeviceChatOutboundStore(
                     "(topic,object_id,kind,changed_at_ms) " +
                     "VALUES ('messages',?,'body',?)", arrayOf(logical, nowMs))
                 db.setTransactionSuccessful()
-                return logical
             } finally { db.endTransaction(); envelope.fill(0) }
+            ChatDeliveryTrace.record(context.cacheDir, ChatDeliveryTrace.Event.QUEUED, logical)
+            return logical
         }
     }
 
@@ -203,8 +205,9 @@ internal class DeviceChatOutboundStore(
                         voiceDuration, if (messageType == "VOICE") mediaPath else null, replyTo,
                         if (ttlMs == null) null else ttlMs.toDouble() / 1_000.0))
                 db.setTransactionSuccessful()
-                return logical
             } finally { db.endTransaction(); envelope.fill(0) }
+            ChatDeliveryTrace.record(context.cacheDir, ChatDeliveryTrace.Event.QUEUED, logical)
+            return logical
         }
     }
 }
