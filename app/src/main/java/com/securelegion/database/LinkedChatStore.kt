@@ -44,6 +44,11 @@ internal class LinkedChatStore(
             "attachment_data TEXT,self_destruct_ttl REAL,self_destruct_at INTEGER)")
         db.execSQL("CREATE INDEX IF NOT EXISTS index_linked_chat_messages_contact_time " +
             "ON linked_chat_messages(account_ed,timestamp_ms)")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS device_chat_prune_linked AFTER DELETE ON linked_chat_messages BEGIN
+            DELETE FROM device_chat_waiting WHERE logical_id=OLD.message_id;
+            DELETE FROM device_chat_pending_reads WHERE message_id=OLD.message_id;
+            DELETE FROM device_chat_alerts WHERE message_id=OLD.message_id;
+            END""")
         db.execSQL("CREATE TABLE IF NOT EXISTS linked_chat_reactions (" +
             "account_ed TEXT NOT NULL,target_id TEXT NOT NULL,emoji TEXT NOT NULL," +
             "removed INTEGER NOT NULL,updated_at_ms INTEGER NOT NULL," +

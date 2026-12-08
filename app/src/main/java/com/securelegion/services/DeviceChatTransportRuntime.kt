@@ -38,6 +38,7 @@ internal class DeviceChatTransportRuntime(
     private val activeSends = ConcurrentHashMap.newKeySet<String>()
     private val activeReplies = ConcurrentHashMap.newKeySet<String>()
     private var pruneAt = 0L
+    private var readAt = 0L
 
     suspend fun run(): Unit = coroutineScope {
         launch { loop(100) { receive(this@coroutineScope) } }
@@ -93,21 +94,15 @@ internal class DeviceChatTransportRuntime(
             DeviceTransportFrame.Kind.PREKEY -> transport.acceptPrekey(frame, identity)
             DeviceTransportFrame.Kind.DATA -> {
                 var changed = false
-                var newMessageId: String? = null
                 val reply = transport.acceptData(frame, identity, { transaction, logical, body ->
                     val ready = payloads.apply(transaction, frame.senderAccount, logical, body) {
-                        newMessageId = logical
+                        transaction.execSQL("INSERT OR IGNORE INTO device_chat_alerts(message_id) VALUES (?)",
+                            arrayOf(logical))
                     }
                     changed = true
                     ready
                 }, allowRepair = inline)
-                newMessageId?.let { messageId ->
-                    scope.launch(Dispatchers.IO) {
-                        try { DirectMessageNotifications.showCommitted(context, db, primary, messageId, decrypt) }
-                        catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { Log.w(TAG, "Could not post incoming message notification", e) }
-                    }
-                }
+                drainAlerts()
                 if (changed) refresh(frame.senderAccount)
                 return reply
             }
@@ -129,9 +124,25 @@ internal class DeviceChatTransportRuntime(
             .setPackage(context.packageName).putExtra("CONTACT_ID", contact))
     }
 
+    @Synchronized private fun drainAlerts() {
+        val now = System.currentTimeMillis()
+        val pending = db.query(SimpleSQLiteQuery("SELECT message_id FROM device_chat_alerts " +
+            "WHERE posted=0 AND retry_at_ms<=? ORDER BY rowid LIMIT 16", arrayOf(now))).use { rows ->
+            buildList { while (rows.moveToNext()) add(rows.getString(0)) }
+        }
+        for (id in pending) {
+            try {
+                DirectMessageNotifications.showCommitted(context, db, primary, id, decrypt)
+                db.execSQL("UPDATE device_chat_alerts SET posted=1 WHERE message_id=?", arrayOf(id))
+            } catch (e: Exception) {
+                db.execSQL("UPDATE device_chat_alerts SET retry_at_ms=? WHERE message_id=?", arrayOf(now + 30_000L, id))
+            }
+        }
+    }
+
     private fun replies(scope: CoroutineScope) {
         val now = System.currentTimeMillis()
-        if (now >= pruneAt) { DeviceChatDeliveryStore.prune(db, now); pruneAt = now + 60_000 }
+        if (now >= pruneAt) { drainAlerts(); DeviceChatDeliveryStore.prune(db, now); pruneAt = now + 60_000 }
         for (wire in DeviceChatDeliveryStore.responses(db, identity.deviceId, now)) {
             val frame = DeviceTransportFrame.parse(wire)
             dispatch(scope, activeReplies, frame, 3) { onion ->
@@ -143,6 +154,12 @@ internal class DeviceChatTransportRuntime(
 
     private fun outgoing(scope: CoroutineScope) {
         if (activeSends.size >= 4) return
+        val now = System.currentTimeMillis()
+        if (now >= readAt) {
+            readAt = now + 1000
+            DeviceChatDeliveryStore.stageReadBatch(database, roster, account, identity, now)
+        }
+        transport.promoteWaiting(account, identity, now)
         for (i in 0 until 4) {
             if (transport.nextDataWire(account, identity, draftOnly = true) == null) break
         }

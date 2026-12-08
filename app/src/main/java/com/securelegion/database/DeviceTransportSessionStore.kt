@@ -23,6 +23,16 @@ internal class DeviceTransportSessionStore(
     }
     data class Request(val sessionId: ByteArray, val wire: ByteArray)
 
+    private class SendingSessionCapacity : IllegalStateException("Sending session capacity reached")
+
+    fun chatSession(localAccount: ByteArray, recipient: ByteArray, peer: String,
+                    identity: LocalDeviceIdentity, now: Long): ByteArray? = try {
+        request(localAccount, recipient, peer, identity, now).sessionId
+    } catch (_: SendingSessionCapacity) {
+        // Assigned packets still own both generations. Keep this peer's draft until a slot frees.
+        null
+    }
+
     fun request(localAccount: ByteArray, recipientAccount: ByteArray,
                 peerId: String, identity: LocalDeviceIdentity,
                 nowMs: Long = System.currentTimeMillis()): Request {
@@ -57,7 +67,7 @@ internal class DeviceTransportSessionStore(
                     "AND peer_device_id=? AND local_device_id=? AND direction='tx'",
                 arrayOf(encoded(recipientAccount), peerId, identity.deviceId)
             )).use { check(it.moveToFirst()); it.getInt(0) }
-            require(count < 2) { "Sending session capacity reached" }
+            if (count >= 2) throw SendingSessionCapacity()
             val generation = DeviceTransportEpochStore.allocate(db, recipientAccount,
                 peerId, identity.deviceId)
             val session = DeviceTransportFrame.sessionIdForGeneration(generation.generation)
@@ -225,6 +235,77 @@ internal class DeviceTransportSessionStore(
             db.setTransactionSuccessful()
             return jobId
         } finally { db.endTransaction() }
+    }
+
+    fun queueInbox(account: ByteArray, peer: String, identity: LocalDeviceIdentity, payload: ByteArray, now: Long): Boolean {
+        require(roster.isLocalAuthorized(account, identity.deviceId, 3, now) && roster.isAuthorized(account, peer, 3, now))
+        val db = database.openHelper.writableDatabase
+        val key = encoded(account)
+        val body = "SLO1".toByteArray(Charsets.US_ASCII) + payload
+        val hash = sha256(body)
+        db.beginTransaction()
+        try {
+            val known = db.query(SimpleSQLiteQuery("SELECT 1 FROM device_chat_inbox_peers WHERE account_ed=? AND peer_device_id=?",
+                arrayOf(key, peer))).use { it.moveToFirst() }
+            if (!known) return false
+            val existing = db.query(SimpleSQLiteQuery("SELECT 1 FROM device_chat_inbox_transfers WHERE account_ed=? AND peer_device_id=? AND local_device_id=? AND digest=?",
+                arrayOf(key, peer, identity.deviceId, hash))).use { it.moveToFirst() }
+            if (!existing) {
+                if (!DeviceChatDeliveryStore.hasSlot(db, key, peer, body.size)) return false
+                val job = queuePayload(account, account, peer, body, identity, now)
+                db.execSQL("INSERT INTO device_chat_inbox_transfers VALUES (?,?,?,?,?)", arrayOf(key, peer, identity.deviceId, hash, job))
+            }
+            db.setTransactionSuccessful()
+            return true
+        } finally { db.endTransaction(); body.fill(0) }
+    }
+
+    /** Move only eligible waiting jobs into the bounded active session window. */
+    fun promoteWaiting(account: ByteArray, identity: LocalDeviceIdentity, now: Long) {
+        val db = database.openHelper.writableDatabase
+        db.beginTransaction()
+        try {
+            val unexpanded = db.query(SimpleSQLiteQuery("""SELECT w.rowid FROM device_chat_waiting w WHERE w.local_device_id=?
+                AND w.peer_device_id='' AND EXISTS(SELECT 1 FROM authorized_devices d JOIN device_rosters r ON r.accountEd=d.accountEd AND r.epoch=d.rosterEpoch
+                WHERE d.accountEd=w.account_ed AND (d.capabilities & 1)=1 AND d.expiresAtMs>?) ORDER BY w.rowid LIMIT 8""",
+                arrayOf(identity.deviceId,now))).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+            for (row in unexpanded) {
+                db.execSQL("""INSERT OR IGNORE INTO device_chat_waiting
+                    SELECT w.account_ed,d.deviceId,w.local_device_id,w.job_id,w.logical_id,w.plaintext,w.created_at_ms
+                    FROM device_chat_waiting w JOIN authorized_devices d ON d.accountEd=w.account_ed JOIN device_rosters r ON r.accountEd=d.accountEd AND r.epoch=d.rosterEpoch
+                    WHERE w.rowid=? AND (d.capabilities & 1)=1 AND d.expiresAtMs>?""", arrayOf(row,now))
+                db.execSQL("DELETE FROM device_chat_waiting WHERE rowid=?",arrayOf(row))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        val peers = db.query(SimpleSQLiteQuery("""SELECT w.account_ed,w.peer_device_id,MIN(w.created_at_ms)
+            FROM device_chat_waiting w JOIN authorized_devices d ON d.accountEd=w.account_ed AND d.deviceId=w.peer_device_id
+            WHERE w.local_device_id=? AND d.expiresAtMs>? AND (d.capabilities & 1)=1 AND
+            (SELECT COUNT(*) FROM device_transport_jobs j WHERE j.account_ed=w.account_ed AND j.peer_device_id=w.peer_device_id)<16
+            GROUP BY w.account_ed,w.peer_device_id ORDER BY MIN(w.created_at_ms) LIMIT 8""", arrayOf(identity.deviceId,now))).use { c ->
+            buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) }
+        }
+        for ((encodedPeer,peer) in peers) {
+            val recipient = Base64.getDecoder().decode(encodedPeer)
+            val session = chatSession(account, recipient, peer, identity, now) ?: continue
+            db.beginTransaction()
+            try {
+                authorize(account, identity.deviceId, recipient, peer, now)
+                val waiting = db.query(SimpleSQLiteQuery("""SELECT rowid,length(plaintext) FROM device_chat_waiting
+                    WHERE account_ed=? AND peer_device_id=? AND local_device_id=? ORDER BY created_at_ms,rowid LIMIT 1""",
+                    arrayOf(encodedPeer, peer, identity.deviceId))).use {
+                    if (it.moveToFirst()) it.getLong(0) to it.getInt(1) else null
+                }
+                if (waiting != null && DeviceChatDeliveryStore.hasSlot(db, encodedPeer, peer, waiting.second)) {
+                    val row = waiting.first
+                    db.execSQL("""INSERT INTO device_transport_jobs(account_ed,peer_device_id,local_device_id,job_id,logical_id,session_id,plaintext,created_at_ms)
+                        SELECT account_ed,peer_device_id,local_device_id,job_id,logical_id,?,plaintext,created_at_ms FROM device_chat_waiting WHERE rowid=?""",
+                        arrayOf(session,row))
+                    db.execSQL("DELETE FROM device_chat_waiting WHERE rowid=?", arrayOf(row))
+                }
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
+        }
     }
 
     /** Return the oldest exact wire for retry, sealing a queued draft when necessary. */
@@ -734,16 +815,6 @@ internal class DeviceTransportSessionStore(
                     "(topic,object_id,kind,changed_at_ms) " +
                     "VALUES ('messages',?,'receipt',?)",
                     arrayOf(logicalId, nowMs))
-            }
-            if (frame.kind == DeviceTransportFrame.Kind.ACCOUNT_STORAGE_ACK) {
-                // Assigned counters drain on their own session. Removing one can
-                // strand a recipient's bootstrap or create a permanent window gap.
-                db.execSQL("DELETE FROM device_transport_jobs WHERE account_ed=? " +
-                    "AND local_device_id=? AND logical_id=? AND wire IS NULL AND counter IS NULL " +
-                    "AND wire_hash IS NULL AND peer_device_id IN " +
-                    "(SELECT deviceId FROM authorized_devices WHERE accountEd=? " +
-                    "AND (capabilities & 3)=3)",
-                    arrayOf(account, identity.deviceId, logicalId, account))
             }
             DeviceTransportEpochStore.reap(db, frame.senderAccount,
                 frame.senderDeviceId, identity.deviceId)

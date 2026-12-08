@@ -274,6 +274,13 @@ internal class DeviceRosterRuntime(private val context: Context) {
                                                 DeviceSyncFrameV2.Kind.HELLO_ACK -> {
                                                     val hello = DeviceSyncHelloWire.parse(inner.payload)
                                                     peerCapabilities[peerId] = hello.capabilities
+                                                    val inboxSql = database.openHelper.writableDatabase
+                                                    val selfAccount = java.util.Base64.getEncoder().encodeToString(account)
+                                                    if ("durable_own_inbox_v1" in hello.capabilities && DeviceSyncTorPolicy.LIVE_CAPABILITY in hello.capabilities) {
+                                                        inboxSql.execSQL("INSERT OR IGNORE INTO device_chat_inbox_peers VALUES (?,?)",arrayOf(selfAccount,peerId))
+                                                    } else {
+                                                        inboxSql.execSQL("DELETE FROM device_chat_inbox_peers WHERE account_ed=? AND peer_device_id=?",arrayOf(selfAccount,peerId))
+                                                    }
                                                     syncHost.noteCapabilities(peerId, hello.capabilities,
                                                         localCapabilities)
                                                     if (inner.kind == DeviceSyncFrameV2.Kind.HELLO) {
@@ -502,13 +509,17 @@ internal class DeviceRosterRuntime(private val context: Context) {
                                             peer.deviceId, intent.getString("message_id"), now)
                                     }
                                 }
-                                if (control.ready && peerCapabilities[peer.deviceId]
+                                val durableInbox = database.openHelper.readableDatabase.query(SimpleSQLiteQuery(
+                                    "SELECT 1 FROM device_chat_inbox_peers WHERE account_ed=? AND peer_device_id=?",
+                                    arrayOf(java.util.Base64.getEncoder().encodeToString(account),peer.deviceId))).use { it.moveToFirst() } &&
+                                    roster.isAuthorized(account, peer.deviceId, 3, now) && roster.isLocalAuthorized(account,identity.deviceId,3,now)
+                                if (durableInbox || control.ready && peerCapabilities[peer.deviceId]
                                         ?.contains("durable_history_v2") == true) {
                                     contactPublisher.prepareBatch(account, identity.deviceId,
                                         peer.deviceId, now,
                                         peerCapabilities[peer.deviceId]
                                             ?.contains("contact_roster_v1") == true)
-                                    if (syncHost.liveNegotiated(peer.deviceId)) {
+                                    if (durableInbox || syncHost.liveNegotiated(peer.deviceId)) {
                                         livePublisher.prepareBatch(account, identity.deviceId,
                                             peer.deviceId, now)
                                     }
@@ -528,9 +539,12 @@ internal class DeviceRosterRuntime(private val context: Context) {
                                     }
                                     for (event in outbox.dueTor(account, identity.deviceId,
                                             peer.deviceId, now,
-                                            liveNegotiated = syncHost.liveNegotiated(peer.deviceId))) {
+                                            liveNegotiated = durableInbox || syncHost.liveNegotiated(peer.deviceId))) {
                                         try {
                                             for (payload in DeviceSyncOutboundWire.payloads(event)) {
+                                                if (durableInbox && (event.isLive || event.topic == "contacts") &&
+                                                    transport.queueInbox(account, peer.deviceId, identity, DeviceSyncFrameV2.encode(
+                                                        DeviceSyncFrameV2.Kind.PUSH,identity.deviceId,peer.deviceId,payload,event.eventTimeMs),now)) continue
                                                 if (!sendSyncApplication(syncHost, roster, account,
                                                         identity.deviceId, peer.deviceId, peer.onion,
                                                         DeviceSyncFrameV2.Kind.PUSH, payload)) break
@@ -538,7 +552,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
                                         } finally {
                                             outbox.recordTorAttempt(account, identity.deviceId,
                                                 event, now,
-                                                liveNegotiated = syncHost.liveNegotiated(peer.deviceId))
+                                                liveNegotiated = durableInbox || syncHost.liveNegotiated(peer.deviceId))
                                         }
                                     }
                                 }

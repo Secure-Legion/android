@@ -204,10 +204,24 @@ class LinkedMessengerActivity : AppCompatActivity() {
                 }
             }
             val selected = selectedId
+            if (selected != null && visibleAccount == selected && SessionManager.isUnlocked(this)) {
+                db.beginTransaction()
+                try {
+                    db.execSQL("""INSERT OR IGNORE INTO device_chat_pending_reads(account_ed,message_id)
+                        SELECT account_ed,message_id FROM linked_chat_messages
+                        WHERE rowid IN (SELECT rowid FROM linked_chat_messages WHERE account_ed=?
+                            ORDER BY timestamp_ms DESC,rowid DESC LIMIT 100) AND sent_by_me=0 AND read=0 AND substr(message_id,1,4)='dev_'
+                        AND EXISTS(SELECT 1 FROM linked_chat_contacts WHERE account_ed=? AND blocked=0)""",arrayOf(selected,selected))
+                    db.execSQL("""UPDATE linked_chat_messages SET read=1 WHERE rowid IN
+                        (SELECT rowid FROM linked_chat_messages WHERE account_ed=? ORDER BY timestamp_ms DESC,rowid DESC LIMIT 100)
+                        AND sent_by_me=0 AND read=0""", arrayOf(selected))
+                    db.setTransactionSuccessful()
+                } finally { db.endTransaction() }
+            }
             val messages = if (selected == null) emptyList() else
                 db.query(SimpleSQLiteQuery("SELECT sent_by_me,encrypted_content," +
                     "type,timestamp_ms,media_path FROM linked_chat_messages WHERE account_ed=? " +
-                    "ORDER BY timestamp_ms DESC LIMIT 100", arrayOf(selected))).use { cursor ->
+                    "ORDER BY timestamp_ms DESC,rowid DESC LIMIT 100", arrayOf(selected))).use { cursor ->
                     buildList {
                         while (cursor.moveToNext()) {
                             val type = cursor.getString(2)

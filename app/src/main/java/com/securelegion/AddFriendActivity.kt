@@ -1149,7 +1149,14 @@ class AddFriendActivity : BaseActivity() {
 
                 // Build Phase 2 payload with contact card + Kyber ciphertext
                 val phase2UnsignedJson = org.json.JSONObject().apply {
-                    put("contact_card", org.json.JSONObject(ownContactCard.toJson()))
+                    val card = org.json.JSONObject(ownContactCard.toJson())
+                    incomingRequest.encryptedReplyContext?.let { encrypted ->
+                        val binding = org.json.JSONObject(keyManager.decryptMessageContent(encrypted))
+                        put("recipient_invite_token", binding.getString("recipient_invite_token"))
+                        put("request_nonce", binding.getString("request_nonce"))
+                        card.put("schema_version", 5)
+                    }
+                    put("contact_card", card)
                     if (kyberCiphertextBase64 != null) {
                         put("kyber_ciphertext", kyberCiphertextBase64)
                     }

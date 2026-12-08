@@ -15,7 +15,8 @@ data class PendingFriendRequest(
     val timestamp: Long = System.currentTimeMillis(),
     // Store contact card data for outgoing requests (so we can add to Contacts when accepted)
     val contactCardJson: String? = null,
-    val id: String = UUID.randomUUID().toString()
+    val id: String = UUID.randomUUID().toString(),
+    val encryptedReplyContext: String? = null
 ) {
     fun isUndecryptedPlaceholder(): Boolean =
         direction == DIRECTION_INCOMING &&
@@ -44,7 +45,8 @@ data class PendingFriendRequest(
                 status = obj.getString("status"),
                 timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
                 contactCardJson = if (obj.has("contact_card_json")) obj.getString("contact_card_json") else null,
-                id = obj.optString("id", UUID.randomUUID().toString())
+                id = obj.optString("id", UUID.randomUUID().toString()),
+                encryptedReplyContext = obj.optString("encrypted_reply_context").takeIf { it.isNotEmpty() }
             )
         }
     }
@@ -57,6 +59,7 @@ data class PendingFriendRequest(
             put("direction", direction)
             put("status", status)
             put("timestamp", timestamp)
+            encryptedReplyContext?.let { put("encrypted_reply_context", it) }
             if (contactCardJson != null) {
                 put("contact_card_json", contactCardJson)
             }

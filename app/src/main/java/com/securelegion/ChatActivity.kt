@@ -1825,15 +1825,21 @@ class ChatActivity : BaseActivity(), KeyboardVisibilityListener {
                 myPubKeyBase64 = Base64.encodeToString(keyManager.getSigningPublicKey(), Base64.NO_WRAP)
             }
 
-            // Mark all received messages as read (updates unread count)
-            // TODO(ghost-badge): Replace per-message loop with bulk markAllAsRead(contactId)
-            // to avoid races where new messages arrive between filter and markAsRead calls.
             val markedCount = withContext(Dispatchers.IO) {
-                val unreadMessages = messages.filter { !it.isSentByMe && !it.isRead }
-                unreadMessages.forEach { message ->
-                    // Use markAsRead() to only update isRead field - prevents timestamp changes
-                    database.messageDao().markAsRead(message.id)
-                }
+                val unreadMessages = messages.filter { !it.isSentByMe && !it.isRead && it.contactId == visibleContactId }
+                val sql = database.openHelper.writableDatabase
+                sql.beginTransaction()
+                try {
+                    for (message in unreadMessages) {
+                        if (message.messageId.startsWith("dev_")) {
+                            sql.execSQL("""INSERT OR IGNORE INTO device_chat_pending_reads(account_ed,message_id)
+                                SELECT c.publicKeyBase64,m.messageId FROM messages m JOIN contacts c ON c.id=m.contactId
+                                WHERE m.id=? AND c.isBlocked=0 AND c.friendshipStatus='CONFIRMED' AND m.isRead=0 AND m.isSentByMe=0""", arrayOf(message.id))
+                        }
+                        sql.execSQL("UPDATE messages SET isRead=1 WHERE id=?",arrayOf(message.id))
+                    }
+                    sql.setTransactionSuccessful()
+                } finally { sql.endTransaction() }
                 unreadMessages.size
             }
 

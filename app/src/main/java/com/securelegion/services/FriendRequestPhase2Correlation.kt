@@ -16,7 +16,8 @@ internal fun phase2EmbeddedSenderKey(encryptedPayload: ByteArray): ByteArray? {
 internal data class Phase2PendingCandidate<T>(
     val value: T,
     val recipientOnion: String,
-    val recipientInviteToken: String?
+    val recipientInviteToken: String?,
+    val requestNonce: String? = null
 )
 
 internal sealed class Phase2CandidateSelection<out T> {
@@ -37,21 +38,22 @@ internal sealed class Phase2CandidateSelection<out T> {
  * the embedded responder key and authenticates that key against the signed ContactCard, then this
  * function binds the card to the QR destination stored in Room.
  *
- * Current Android and iOS ContactCards both return the recipient's friend-request onion and invite
- * token, so this requires no wire-format change. Legacy/manual Phase 1 rows used a zero invite
- * token; they may fall back to a unique onion match, but a real token can never be downgraded to
- * that fallback.
+ * A signed reply can echo the original invite and nonce even after the responder rotates its
+ * QR. Older replies carry only the token in their card. A real token must always match.
  */
 internal fun <T> selectExactPhase2Candidate(
     authenticatedFriendRequestOnion: String,
     authenticatedInviteToken: String,
-    eligibleCandidates: List<Phase2PendingCandidate<T>>
+    eligibleCandidates: List<Phase2PendingCandidate<T>>,
+    authenticatedRequestNonce: String? = null,
+    authenticatedRequestInviteToken: String? = null
 ): Phase2CandidateSelection<T> {
     val authenticatedOnion = normalizeFriendRequestOnion(authenticatedFriendRequestOnion)
         ?: return Phase2CandidateSelection.MalformedPayload
 
     val onionMatches = eligibleCandidates.filter {
-        normalizeFriendRequestOnion(it.recipientOnion) == authenticatedOnion
+        normalizeFriendRequestOnion(it.recipientOnion) == authenticatedOnion &&
+            (authenticatedRequestNonce == null || it.requestNonce == authenticatedRequestNonce)
     }
     if (onionMatches.isEmpty()) return Phase2CandidateSelection.NoMatch
 
@@ -59,7 +61,7 @@ internal fun <T> selectExactPhase2Candidate(
         isUsableInviteToken(it.recipientInviteToken)
     }
     val strongMatches = strongCandidates.filter {
-        constantTimeEquals(it.recipientInviteToken.orEmpty(), authenticatedInviteToken)
+        constantTimeEquals(it.recipientInviteToken.orEmpty(), authenticatedRequestInviteToken ?: authenticatedInviteToken)
     }
 
     if (strongMatches.size > 1) return Phase2CandidateSelection.AmbiguousMatch

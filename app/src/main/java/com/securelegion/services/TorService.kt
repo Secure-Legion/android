@@ -3889,7 +3889,7 @@ class TorService : Service() {
                         hasPhase3Candidate && handlePhase3Acknowledgment(encryptedPayload) -> Unit
                         replayCompletedPhase3IfAuthenticated(encryptedPayload) -> Unit
                         hasPhase2Candidate && handlePhase2FriendRequest(encryptedPayload) -> Unit
-                        hasPhase3Candidate || hasPhase2Candidate -> Log.e(TAG, "Received 0x08 but no pending request key could decrypt it")
+                        hasPhase3Candidate || hasPhase2Candidate -> Log.w(TAG, "Friend reply 0x08 was not accepted by any eligible pending request")
                         else -> Log.e(TAG, "Received 0x08 but no active request or replay tombstone matched")
                     }
                 }
@@ -4067,7 +4067,8 @@ class TorService : Service() {
             Phase2PendingCandidate(
                 value = request,
                 recipientOnion = row.recipientOnion,
-                recipientInviteToken = envelope.inviteToken
+                recipientInviteToken = envelope.inviteToken,
+                requestNonce = envelope.nonce
             )
         }
     }
@@ -4205,7 +4206,11 @@ class TorService : Service() {
                 direction = com.securelegion.models.PendingFriendRequest.DIRECTION_INCOMING,
                 status = com.securelegion.models.PendingFriendRequest.STATUS_PENDING,
                 timestamp = System.currentTimeMillis(),
-                contactCardJson = envelope.senderCardJson // Store sender card JSON for later use
+                contactCardJson = envelope.senderCardJson,
+                encryptedReplyContext = keyManager.encryptDeviceSyncContent(org.json.JSONObject().apply {
+                    put("recipient_invite_token", envelope.inviteToken)
+                    put("request_nonce", envelope.nonce)
+                }.toString())
             )
 
             val saveResult = savePendingFriendRequest(pendingRequest)
@@ -4263,7 +4268,9 @@ class TorService : Service() {
 
     private data class AuthenticatedPhase2Payload(
         val contactCard: com.securelegion.models.ContactCard,
-        val kyberCiphertext: ByteArray?
+        val kyberCiphertext: ByteArray?,
+        val requestToken: String?,
+        val requestNonce: String?
     )
 
     /**
@@ -4278,6 +4285,8 @@ class TorService : Service() {
         var contactCard: com.securelegion.models.ContactCard? = null
         var kyberCiphertext: ByteArray? = null
         var authenticatedSigningKey: ByteArray? = null
+        var requestToken: String? = null
+        var requestNonce: String? = null
 
         try {
             val phase2Obj = org.json.JSONObject(decryptedJson)
@@ -4343,6 +4352,13 @@ class TorService : Service() {
                         return null
                     }
                     authenticatedSigningKey = senderEd25519PublicKey
+                    if (hasSignedPayload && (authenticatedPhase2Obj.has("request_nonce") ||
+                            authenticatedPhase2Obj.has("recipient_invite_token"))) {
+                        requestToken = authenticatedPhase2Obj.getString("recipient_invite_token")
+                        requestNonce = authenticatedPhase2Obj.getString("request_nonce")
+                        if (requestToken.length != FriendRequestValidator.EXPECTED_TOKEN_LEN ||
+                            requestNonce.isBlank() || requestNonce.length > 256) return null
+                    }
                 } else {
                     Log.w(TAG, "Unsigned legacy Phase 2 wrapper accepted")
                 }
@@ -4380,7 +4396,7 @@ class TorService : Service() {
             Log.e(TAG, "Phase 2 ContactCard signing identity did not match its verified signature key")
             return null
         }
-        return AuthenticatedPhase2Payload(authenticatedCard, kyberCiphertext)
+        return AuthenticatedPhase2Payload(authenticatedCard, kyberCiphertext, requestToken, requestNonce)
     }
 
     /**
@@ -4514,7 +4530,9 @@ class TorService : Service() {
             val selection = selectExactPhase2Candidate(
                 authenticatedFriendRequestOnion = contactCard.friendRequestOnion,
                 authenticatedInviteToken = contactCard.inviteToken,
-                eligibleCandidates = loadPhase2PendingCandidates()
+                eligibleCandidates = loadPhase2PendingCandidates(),
+                authenticatedRequestNonce = authenticated.requestNonce,
+                authenticatedRequestInviteToken = authenticated.requestToken
             )
             val matched = when (selection) {
                 is Phase2CandidateSelection.Matched -> selection
@@ -4927,7 +4945,7 @@ class TorService : Service() {
      */
     private suspend fun handlePhase3Acknowledgment(encryptedPayload: ByteArray): Boolean {
         try {
-            Log.i(TAG, "Processing Phase 3 acknowledgment (X25519-encrypted)")
+            Log.d(TAG, "Checking pending Phase 3 acknowledgments")
 
             val candidates = loadPendingFriendRequestSnapshots().mapNotNull { request ->
                 val json = pendingContactJsonObject(request)
@@ -4937,7 +4955,7 @@ class TorService : Service() {
             }
 
             if (candidates.isEmpty()) {
-                Log.e(TAG, "No matching pending request found for Phase 3 ACK")
+                Log.d(TAG, "No eligible Phase 3 request with a peer key")
                 return false
             }
 
@@ -4955,7 +4973,7 @@ class TorService : Service() {
                 val candidateCard = try {
                     com.securelegion.models.ContactCard.fromJson(candidateJson)
                 } catch (e: Exception) {
-                    Log.w(TAG, "Phase 3 candidate decrypted but was not a ContactCard for ${request.displayName}", e)
+                    Log.d(TAG, "Reply did not contain a plain Phase 3 ContactCard")
                     null
                 }
 
@@ -4965,12 +4983,12 @@ class TorService : Service() {
                     Log.d(TAG, "Matched Phase 3 ACK to pending request: ${request.displayName}")
                     break
                 } else if (candidateCard != null) {
-                    Log.e(TAG, "Phase 3 decrypted card did not match the authenticated pending encryption key")
+                    Log.d(TAG, "Reply did not match this pending Phase 3 peer")
                 }
             }
 
             if (matchingRequest == null || contactCard == null) {
-                Log.e(TAG, "Failed to decrypt Phase 3 ACK")
+                Log.d(TAG, "No Phase 3 match; continuing friend reply routing")
                 return false
             }
             val matchedRequest = matchingRequest

@@ -58,7 +58,7 @@ internal class DeviceChatOutboundStore(
                 body.size in 5..(5 * 1024 * 1024 + 4) &&
                 voiceDuration != null && voiceDuration in 1..600)) { "Invalid outgoing attachment" }
         val signedRoster = roster.fetchSignedRoster(recipientAccount)
-        if (signedRoster == null) {
+        if (signedRoster == null && !roster.expectsIndependentChat(recipientAccount)) {
             require(type == 0x00) { "The primary device is required to send media to a pre-sync contact" }
             return LocalDeviceIdentity.loadExisting(context).use { identity ->
                 DeviceLegacyTextRelay.queue(database.openHelper.writableDatabase, roster, localAccount,
@@ -71,11 +71,11 @@ internal class DeviceChatOutboundStore(
             val peers = roster.listAuthorizedDevices(recipientAccount).filter {
                 it.capabilities and 0x01 != 0 && it.expiresAtMs > nowMs
             }
-            require(peers.isNotEmpty() && peers.size <= 8)
+            require((peers.isNotEmpty() || roster.expectsIndependentChat(recipientAccount)) && peers.size <= 8)
             val sessions = DeviceTransportSessionStore(database, roster)
             val sessionIds = peers.associate { peer ->
-                peer.deviceId to sessions.request(localAccount, recipientAccount,
-                    peer.deviceId, identity, nowMs).sessionId
+                peer.deviceId to sessions.chatSession(localAccount, recipientAccount,
+                    peer.deviceId, identity, nowMs)
             }
             val job = DeviceTransportFrame.randomId()
             val logical = DeviceTransportFrame.logicalId(localAccount, identity.deviceId, job)
@@ -93,25 +93,14 @@ internal class DeviceChatOutboundStore(
                     arrayOf(recipient))).use {
                     if (it.moveToFirst()) it.getBlob(0) else null
                 }
-                require(current != null && current.contentEquals(signedRoster) &&
+                require(current.contentEquals(signedRoster) &&
                     roster.isLocalAuthorized(localAccount, identity.deviceId, 0x01, nowMs) &&
                     peers.all { roster.isAuthorized(recipientAccount, it.deviceId, 0x01, nowMs) })
                 val contact = db.query(SimpleSQLiteQuery(
                     "SELECT 1 FROM linked_chat_contacts WHERE account_ed=? AND blocked=0",
                     arrayOf(recipient))).use { it.moveToFirst() }
                 require(contact) { "Linked contact changed while queueing" }
-                val capacity = db.query(SimpleSQLiteQuery(
-                    "SELECT COUNT(*),COALESCE(SUM(COALESCE(length(plaintext),0)+" +
-                        "COALESCE(length(wire),0)),0) FROM device_transport_jobs"
-                )).use { check(it.moveToFirst()); it.getLong(0) to it.getLong(1) }
-                require(capacity.first + peers.size <= 256 &&
-                    capacity.second + envelope.size.toLong() * peers.size <=
-                        64L * 1024 * 1024) { "Transport queue full" }
-                for (peer in peers) db.execSQL("INSERT INTO device_transport_jobs " +
-                    "(account_ed,peer_device_id,local_device_id,job_id,logical_id," +
-                    "session_id,plaintext,created_at_ms) VALUES (?,?,?,?,?,?,?,?)",
-                    arrayOf(recipient, peer.deviceId, identity.deviceId, job, logical,
-                        sessionIds.getValue(peer.deviceId), envelope, nowMs))
+                DeviceChatDeliveryStore.stageTargets(db, recipient, identity.deviceId, sessionIds, job, logical, envelope, nowMs)
                 db.execSQL("INSERT INTO linked_chat_messages (message_id,account_ed," +
                     "encrypted_content,type,sent_by_me,timestamp_ms,status," +
                     "media_path,voice_duration,read,edited,imported) " +
@@ -154,19 +143,19 @@ internal class DeviceChatOutboundStore(
                 voiceDuration != null && voiceDuration in 1..600 &&
                 body.size in 5..(5 * 1024 * 1024 + 4))) { "Invalid outgoing attachment" }
         val signedRoster = roster.fetchSignedRoster(recipientAccount)
-            ?: throw IllegalStateException("Recipient device roster unavailable")
+        require(signedRoster != null || roster.expectsIndependentChat(recipientAccount))
         LocalDeviceIdentity.loadExisting(context).use { identity ->
             require(roster.isLocalAuthorized(localAccount, identity.deviceId, 0x01, nowMs))
             val peers = roster.listAuthorizedDevices(recipientAccount)
                 .filter { it.capabilities and 0x01 != 0 && it.expiresAtMs > nowMs }
-            require(peers.isNotEmpty() && peers.size <= 8) {
+            require((peers.isNotEmpty() || roster.expectsIndependentChat(recipientAccount)) && peers.size <= 8) {
                 "No authorized recipient devices"
             }
             val sessions = DeviceTransportSessionStore(database, roster)
             val sessionIds = peers.associate { peer ->
                 require(roster.isAuthorized(recipientAccount, peer.deviceId, 0x01, nowMs))
-                peer.deviceId to sessions.request(localAccount, recipientAccount,
-                    peer.deviceId, identity, nowMs).sessionId
+                peer.deviceId to sessions.chatSession(localAccount, recipientAccount,
+                    peer.deviceId, identity, nowMs)
             }
             val job = DeviceTransportFrame.randomId()
             val logical = DeviceTransportFrame.logicalId(localAccount, identity.deviceId, job)
@@ -186,7 +175,7 @@ internal class DeviceChatOutboundStore(
                     "SELECT signedRoster FROM device_rosters WHERE accountEd=?",
                     arrayOf(Base64.encodeToString(recipientAccount, Base64.NO_WRAP))
                 )).use { if (it.moveToFirst()) it.getBlob(0) else null }
-                require(currentRoster != null && currentRoster.contentEquals(signedRoster)) {
+                require(currentRoster.contentEquals(signedRoster)) {
                     "Recipient roster changed while queueing"
                 }
                 require(roster.isLocalAuthorized(localAccount, identity.deviceId, 0x01,
@@ -198,21 +187,7 @@ internal class DeviceChatOutboundStore(
                     arrayOf(contact.id, contact.publicKeyBase64)
                 )).use { it.moveToFirst() }
                 require(pinned) { "Contact changed while queueing" }
-                val capacity = db.query(SimpleSQLiteQuery(
-                    "SELECT COUNT(*),COALESCE(SUM(COALESCE(length(plaintext),0)+" +
-                        "COALESCE(length(wire),0)),0) " +
-                        "FROM device_transport_jobs"
-                )).use { check(it.moveToFirst()); it.getLong(0) to it.getLong(1) }
-                require(capacity.first + peers.size <= 256 &&
-                    capacity.second + envelope.size.toLong() * peers.size <= 64L * 1024 * 1024) {
-                    "Transport queue full"
-                }
-                for (peer in peers) db.execSQL("INSERT INTO device_transport_jobs " +
-                    "(account_ed,peer_device_id,local_device_id,job_id,logical_id," +
-                    "session_id,plaintext,created_at_ms) VALUES (?,?,?,?,?,?,?,?)",
-                    arrayOf(Base64.encodeToString(recipientAccount, Base64.NO_WRAP),
-                        peer.deviceId, identity.deviceId, job, logical,
-                        sessionIds.getValue(peer.deviceId), envelope, nowMs))
+                DeviceChatDeliveryStore.stageTargets(db, Base64.encodeToString(recipientAccount, Base64.NO_WRAP), identity.deviceId, sessionIds, job, logical, envelope, nowMs)
                 db.execSQL("INSERT INTO messages " +
                     "(contactId,messageId,encryptedContent,isSentByMe,timestamp,status," +
                     "signatureBase64,nonceBase64,messageNonce,messageType,isRead," +

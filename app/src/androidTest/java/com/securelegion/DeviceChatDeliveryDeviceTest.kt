@@ -293,6 +293,50 @@ class DeviceChatDeliveryDeviceTest {
     }
 
     @Test
+    fun firstAccountAckRetainsSiblingsColdSession() {
+        LocalDeviceIdentity.createEphemeral().use { sender ->
+            LocalDeviceIdentity.createEphemeral().use { phone ->
+                LocalDeviceIdentity.createEphemeral().use { desktop ->
+                    db.beginTransaction()
+                    try {
+                        register(sender, a)
+                        register(phone, b)
+                        register(desktop, b)
+                        val transport = store()
+                        val ready = establish(sender, desktop)
+                        val cold = transport.request(a, b, phone.deviceId, sender, now)
+                        val job = DeviceTransportFrame.randomId()
+                        val logical = DeviceTransportFrame.logicalId(a, sender.deviceId, job)
+                        DeviceChatDeliveryStore.stageTargets(db, enc(b), sender.deviceId,
+                            mapOf(desktop.deviceId to ready, phone.deviceId to cold.sessionId), job, logical, body, now)
+
+                        val first = DeviceTransportFrame.parse(transport.nextDataWire(a, sender, true)!!)
+                        assertEquals(desktop.deviceId, first.recipientDeviceId)
+                        val ack = DeviceTransportFrame.parse(transport.acceptData(first, desktop, { _, _, _ -> true }, now))
+                        assertEquals(DeviceTransportFrame.Kind.ACCOUNT_STORAGE_ACK, ack.kind)
+                        transport.acceptAcknowledgment(ack, sender, now)
+                        assertNull(transport.nextDataWire(a, sender, true))
+
+                        val prekey = transport.acceptRequest(DeviceTransportFrame.parse(cold.wire), phone, now)
+                        transport.acceptPrekey(DeviceTransportFrame.parse(prekey), sender, now)
+                        val second = DeviceTransportFrame.parse(transport.nextDataWire(a, sender, true)!!)
+                        assertEquals(phone.deviceId, second.recipientDeviceId)
+                        assertArrayEquals(first.jobId, second.jobId)
+                        val phoneAck = DeviceTransportFrame.parse(transport.acceptData(second, phone, { _, id, bytes ->
+                            assertEquals(logical, id)
+                            assertArrayEquals(body, bytes)
+                            false
+                        }, now))
+                        assertEquals(DeviceTransportFrame.Kind.DEVICE_STORAGE_ACK, phoneAck.kind)
+                        transport.acceptAcknowledgment(phoneAck, sender, now)
+                        assertNull(transport.nextDataWire(a, sender))
+                    } finally { db.endTransaction() }
+                }
+            }
+        }
+    }
+
+    @Test
     fun siblingReceiptPreservesBootstrapAndBoundedWindow() {
         LocalDeviceIdentity.createEphemeral().use { sender ->
             LocalDeviceIdentity.createEphemeral().use { phone ->
