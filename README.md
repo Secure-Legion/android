@@ -183,6 +183,8 @@
 **Secure Pay Protocol:**
 *Built on NLx402 payment protocol core logic*
 
+The original **NLx402 (Nonce Locked x402)** protocol and facilitator were created by the **Perkins Cybersecurity Educational Fund (PCEF)**. Original project: [Perkins-Fund/NLx402](https://github.com/Perkins-Fund/NLx402)
+
 - **In-Chat Payment Quotes**: Send payment requests directly in conversations
   - Specify amount, cryptocurrency (SOL/USDC/USDT), expiry time
   - Real-time SOL price fetching for USD conversion
