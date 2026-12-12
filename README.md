@@ -908,7 +908,7 @@ The U.S. Government Department of Commerce, Bureau of Industry and Security (BIS
 - [web3j](https://github.com/web3j/web3j) - BIP39/BIP44 implementation for wallet derivation
 
 **Payment Protocol:**
-- [PCEF (Perkins Coie Entrepreneur Fund)](https://perkinsfund.org/) - 501(c)(3) nonprofit supporting open source crypto projects; NLx402 payment protocol core logic
+- [PCEF](https://perkinsfund.org/) - 501(c)(3) nonprofit supporting open source crypto projects; NLx402 payment protocol core logic
 
 **Android:**
 - [Android Jetpack](https://developer.android.com/jetpack) - Modern Android development libraries
