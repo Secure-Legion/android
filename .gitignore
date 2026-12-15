@@ -31,6 +31,14 @@ captures/
 opus-official/
 
 # Rust
+/delegated-groups/portable-source/shared-rust/
+/android-arti-*/
+/android-device-sync-build*/
+/handoff-*-reference/
+/ios-*-reference/
+/ios-current-build*/
+/builds/
+*.apk.idsig
 secure-legion-core/target/
 secure-legion-core/**/*.rs.bk
 secure-legion-core/Cargo.lock

@@ -20,7 +20,7 @@ serde_json = "1"
 base64 = "0.21"
 serde_json = "1"
 ed25519-dalek = "2.1"
-securelegion = { path = "../../shared-rust/rust-core", default-features = false, features = ["std"] }
+securelegion = { package = "secure-group-crdt", path = "../../../../securelegion-crypto/group-crdt" }
 secure-device-protocol = { path = "../../rust/device-protocol" }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"

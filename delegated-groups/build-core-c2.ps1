@@ -10,11 +10,24 @@ $out = Join-Path $root 'dist\core'
 $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
 $env:PATH = "$cargoBin;$env:PATH"
 $env:ANDROID_NDK_HOME = $AndroidNdk
+$previousOpusDir = $env:LIBOPUS_LIB_DIR
+$previousOpusStatic = $env:LIBOPUS_STATIC
 Push-Location $crate
 try {
-    & (Join-Path $cargoBin 'cargo.exe') ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o $out build --release --locked
-    if ($LASTEXITCODE -ne 0) { throw 'Core C2 native build failed' }
+    foreach ($abi in @('arm64-v8a', 'armeabi-v7a', 'x86_64')) {
+        $opus = Join-Path $repo "opus-official\build\$abi"
+        if (Test-Path -LiteralPath "$opus\lib\libopus.a") {
+            $env:LIBOPUS_LIB_DIR = $opus
+            $env:LIBOPUS_STATIC = '1'
+        } elseif ($env:LIBOPUS_LIB_DIR -like "$repo\opus-official\build\*") {
+            throw "Missing matching Opus build for $abi"
+        }
+        & (Join-Path $cargoBin 'cargo.exe') ndk -t $abi -o $out build --release --locked
+        if ($LASTEXITCODE -ne 0) { throw "Core C2 native build failed for $abi" }
+    }
 } finally {
+    $env:LIBOPUS_LIB_DIR = $previousOpusDir
+    $env:LIBOPUS_STATIC = $previousOpusStatic
     Pop-Location
 }
 foreach ($abi in @('arm64-v8a', 'armeabi-v7a', 'x86_64')) {

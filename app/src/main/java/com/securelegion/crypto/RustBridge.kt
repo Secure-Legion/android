@@ -639,14 +639,14 @@ object RustBridge {
     external fun createVoiceHiddenService(): String
 
     /**
-     * Make HTTP GET request via Tor SOCKS5 proxy (v2.0)
+     * Make an HTTPS GET over Arti. Plain HTTP and redirects are rejected.
      * @param url The URL to fetch
      * @return Response body or null on error
      */
     external fun httpGetViaTor(url: String): String?
 
     /**
-     * Make HTTP POST request via Tor SOCKS5 proxy (v2.0)
+     * Make an HTTPS POST over Arti. Plain HTTP and redirects are rejected.
      * @param url The URL to post to
      * @param body The POST body (JSON string)
      * @return Response body or null on error
@@ -679,7 +679,7 @@ object RustBridge {
     external fun pollRecoveryReady(): Boolean
 
     /**
-     * POST raw binary data to a URL via Tor SOCKS5 proxy.
+     * POST raw binary data over Arti using HTTPS or an authenticated v3 onion.
      * Used by the friend side to push encrypted contact list bytes.
      *
      * @param url The URL (e.g. http://{onion}/recovery/push/{cid})

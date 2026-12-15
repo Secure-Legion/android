@@ -27,7 +27,7 @@
 
 ## Overview
 
-**Secure** is a revolutionary Android messaging application that combines truly serverless peer-to-peer communication, **post-quantum cryptography**, and integrated cryptocurrency payments. Unlike Signal, Session, or any traditional messenger, Secure eliminates ALL central infrastructure—no servers exist to log your metadata, no company can hand over data that was never collected.
+**Secure** is an Android messaging app with peer-to-peer messaging over Tor, post-quantum cryptography and integrated cryptocurrency payments.
 
 **Core Architecture:**
 - **Post-Quantum Cryptography** - Hybrid X25519 + ML-KEM-1024 (NIST FIPS 203) provides quantum-resistant encryption
@@ -74,7 +74,7 @@
 | Feature | Secure | Signal | Session | Briar | SimpleX |
 |---------|---------|--------|---------|-------|---------|
 | **Serverless P2P** | Direct Tor | Central servers | SNODE relays | Limited | Relays |
-| **Metadata Resistant** | Impossible to collect | Logged | Partial | Yes | Minimal |
+| **Metadata Resistant** | Direct P2P over Tor | Logged | Partial | Yes | Minimal |
 | **Post-Quantum Crypto** | ML-KEM-1024 | PQXDH (X3DH + Kyber) | No | No | Partial |
 | **Offline Messaging** | Full queue system | Requires servers | Requires SNODEs | Limited | No |
 | **Integrated Wallet** | SOL | MobileCoin only | No | No | No |
@@ -149,12 +149,12 @@
 - Cryptographic key destruction followed by best-effort deletion; no unreliable flash overwrite-pass claim
 
 **Network Privacy:**
-- All traffic routed exclusively through Tor network
+- Solana RPC and price lookups use HTTPS over Tor. The destination can read the request, including any public wallet address it contains.
 - Triple .onion architecture:
   - **Friend Discovery .onion** - Shareable via QR code for contact exchange
   - **Friend Request .onion** - Receives PIN-encrypted friend requests (port 9151)
   - **Messaging .onion** - Receives end-to-end encrypted messages (port 9150)
-- No IP address leakage (Tor provides anonymity)
+- Tor relays can observe traffic volume and timing. Exit relays can see the internet destination.
 - No DNS queries (Tor handles resolution)
 - Deterministic .onion generation from seed phrase
 
@@ -518,31 +518,8 @@ secure-legion-android/
 │   │   └── res/                      # UI resources
 │   └── build.gradle.kts
 │
-├── secure-legion-core/                # Rust core library
-│   ├── src/
-│   │   ├── lib.rs                    # Library entry point
-│   │   ├── crypto/
-│   │   │   ├── mod.rs                # XChaCha20, Ed25519, X25519, ML-KEM
-│   │   │   └── password.rs           # Argon2id
-│   │   ├── network/
-│   │   │   ├── mod.rs                # Ping-Pong protocol
-│   │   │   ├── ping_pong.rs          # Token management
-│   │   │   ├── tor.rs                # Triple hidden service management
-│   │   │   ├── friend_request_server.rs # Friend request listener
-│   │   │   └── socks5_client.rs      # SOCKS5 Tor client
-│   │   ├── protocol/
-│   │   │   ├── message.rs            # Message serialization
-│   │   │   └── contact_card.rs       # Contact format
-│   │   ├── blockchain/
-│   │   │   └── solana.rs             # Solana wallet operations
-│   │   ├── securepay/
-│   │   │   ├── mod.rs                # Secure Pay protocol
-│   │   │   └── quote.rs              # Quote verification
-│   │   └── ffi/
-│   │       └── android.rs            # JNI bindings
-│   ├── Cargo.toml
-│   ├── build_android.sh
-│   └── .cargo/config.toml
+├── secure-legion-core/                # Private Rust JNI submodule
+├── securelegion-crypto/               # Private Rust crypto and Arti submodule
 │
 ├── CHANGELOG.md
 └── README.md
@@ -654,7 +631,7 @@ cargo test --verbose          # Detailed output
 
 ## Contributing
 
-Contributions are welcome! **Secure** is open source (noncommercial license) and community-driven.
+The Android repository includes prebuilt JNI libraries. Gradle can build the app without checking out the private Rust submodules. Rebuilding those libraries requires access to both private repositories. Keep native changes in those repositories and update the pinned commits here.
 
 ### How to Contribute
 
@@ -749,11 +726,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed guidelines (coming soon).
 
 **Q: How is Secure different from Signal?**
 
-A: Signal uses centralized servers for message relay and metadata logging. Even though messages are encrypted, Signal's servers can see who messages whom, when, and how often. **Secure has zero servers**—messages route directly peer-to-peer over Tor. It's architecturally impossible for Secure to log metadata because no central infrastructure exists.
+A: Secure exchanges messages directly between Tor onion services. The design avoids a central message relay operated by Secure. Peers still know when they exchange messages.
 
 **Q: Why not just use Signal with Tor or a VPN?**
 
-A: VPNs and Tor hide your IP from Signal's servers, but Signal still logs metadata (who talks to whom, timestamp, message count). **Secure prevents metadata collection entirely** through serverless P2P architecture. Additionally, Secure includes post-quantum cryptography, hardware-backed keys, and integrated cryptocurrency payments.
+A: A VPN or Tor changes the route to a service. Secure also changes the delivery model by connecting peers through onion services. Timing and traffic volume can still reveal patterns.
 
 **Q: Does Secure use blockchain for messaging?**
 

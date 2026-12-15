@@ -6,6 +6,14 @@ message native crate. `build-android.ps1` builds all three Android ABIs and copi
 only `libsecure_group_mobile.so` into the app. Cargo NDK also emits dependency
 libraries, which must not replace the app's existing `libsecurelegion.so`.
 
+The group engine uses the `group-crdt` crate inside the private
+`securelegion-crypto` submodule. Initialize that submodule for native builds.
+Android app builds can use the checked-in JNI libraries without submodule access.
+After staging native updates, run `python delegated-groups/verify-native.py`
+from the repository root. Pass an APK path to check the packaged libraries too.
+The check inspects submodule URLs, tracked paths and binary strings. Run the
+private `tor-http` tests to verify certificate validation and HTTP behavior.
+
 The Kotlin/JNI boundary accepts bounded UTF-8 JSON and optional 32-byte device
 seed/group key copies. It refuses ordinary-device `ratify` calls. The SQLCipher
 migration creates group protocol tables without changing existing group IDs,

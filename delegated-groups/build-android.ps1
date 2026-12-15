@@ -17,9 +17,13 @@ try {
 } finally {
     Pop-Location
 }
+$strip = Join-Path $AndroidNdk 'toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-strip.exe'
 foreach ($abi in @('arm64-v8a', 'armeabi-v7a', 'x86_64')) {
     $source = Join-Path $out "$abi\libsecure_group_mobile.so"
     if (!(Test-Path -LiteralPath $source)) { throw "Missing group library for $abi" }
+    # Gradle can package these prebuilts unchanged. Keep only runtime symbols.
+    & $strip --strip-unneeded $source
+    if ($LASTEXITCODE -ne 0) { throw "Failed to strip group library for $abi" }
     $destination = Join-Path $repo "app\src\main\jniLibs\$abi\libsecure_group_mobile.so"
     Copy-Item -LiteralPath $source -Destination $destination
 }

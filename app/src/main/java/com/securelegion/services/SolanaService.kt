@@ -16,12 +16,10 @@ import java.nio.ByteOrder
 
 /**
  * Solana RPC Service
- * Interacts with Solana blockchain via Helius RPC endpoint
+ * Uses public Solana RPC endpoints for wallet operations.
  *
- * Free tier: 5 TPS per IP, API key hidden in URL
- *
- * All traffic routed through Tor SOCKS proxy for privacy
- * Transaction signing happens locally in secure Rust enclave - private keys never exposed
+ * Wallet RPC and price requests use verified HTTPS over Arti.
+ * Sign locally. RPC servers see queried public addresses and submitted transactions.
  */
 class SolanaService(private val context: Context) {
 
@@ -31,7 +29,7 @@ class SolanaService(private val context: Context) {
         private const val TAG = "SolanaService"
 
         // Mainnet RPC — configure via environment before release
-        private const val HELIUS_RPC_URL = "https://api.mainnet-beta.solana.com"
+        private const val MAINNET_RPC_URL = "https://api.mainnet-beta.solana.com"
 
         // Solana devnet RPC for testnet mode
         private const val DEVNET_RPC_URL = "https://api.devnet.solana.com"
@@ -54,9 +52,7 @@ class SolanaService(private val context: Context) {
      */
     private fun getRpcUrl(): String {
         val isTestnet = com.securelegion.BridgeActivity.isTestnetEnabled(context)
-        val url = if (isTestnet) DEVNET_RPC_URL else HELIUS_RPC_URL
-        Log.d(TAG, "Using ${if (isTestnet) "DEVNET" else "MAINNET"} RPC: $url")
-        return url
+        return if (isTestnet) DEVNET_RPC_URL else MAINNET_RPC_URL
     }
 
     /**
@@ -84,8 +80,6 @@ class SolanaService(private val context: Context) {
      */
     suspend fun getBalance(publicKey: String): Result<Double> = withContext(Dispatchers.IO) {
         try {
-            Log.d(TAG, "Fetching SOL balance for: $publicKey")
-
             val rpcRequest = JSONObject().apply {
                 put("jsonrpc", "2.0")
                 put("id", 1)
@@ -105,19 +99,16 @@ class SolanaService(private val context: Context) {
                 val error = jsonResponse.getJSONObject("error")
                 val errorCode = error.optInt("code", -1)
                 val errorMessage = error.optString("message", "Unknown RPC error")
-                Log.e(TAG, "getBalance RPC error $errorCode: $errorMessage")
                 return@withContext Result.failure(IOException("RPC error $errorCode: $errorMessage"))
             }
 
             val result = jsonResponse.getJSONObject("result")
             val lamports = result.getLong("value")
             val balanceSOL = lamports.toDouble() / LAMPORTS_PER_SOL
-
-            Log.i(TAG, "Balance: $balanceSOL SOL ($lamports lamports)")
             Result.success(balanceSOL)
 
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to fetch balance", e)
+            Log.e(TAG, "Failed to fetch balance")
             Result.failure(e)
         }
     }
@@ -155,54 +146,42 @@ class SolanaService(private val context: Context) {
         limit: Int = 10
     ): Result<List<TransactionInfo>> = withContext(Dispatchers.IO) {
         try {
-            Log.d(TAG, "=== START FETCHING RECENT TRANSACTIONS ===")
-            Log.d(TAG, "Wallet Address: $publicKey")
-            Log.d(TAG, "Limit: $limit")
-
             // First get transaction signatures
-            Log.d(TAG, "Step 1: Fetching transaction signatures...")
             val signaturesResult = getSignaturesForAddress(publicKey, limit)
             if (signaturesResult.isFailure) {
                 val error = signaturesResult.exceptionOrNull()!!
-                Log.e(TAG, "Step 1 FAILED: ${error.message}", error)
+                Log.e(TAG, "Failed to fetch wallet history")
                 return@withContext Result.failure(error)
             }
 
             val signatures = signaturesResult.getOrNull() ?: emptyList()
-            Log.i(TAG, "Step 1 SUCCESS: Found ${signatures.size} signatures")
 
             if (signatures.isEmpty()) {
                 Log.w(TAG, "No transaction signatures found for this address")
                 return@withContext Result.success(emptyList())
             }
-
-            Log.d(TAG, "Step 2: Fetching details for ${signatures.size} transactions...")
             val transactions = mutableListOf<TransactionInfo>()
 
             // For each signature, get transaction details
-            for ((index, signature) in signatures.withIndex()) {
+            for (signature in signatures) {
                 try {
-                    Log.d(TAG, "Fetching transaction ${index + 1}/${signatures.size}: ${signature.take(8)}...")
                     val txResult = getTransaction(signature, publicKey)
                     if (txResult.isSuccess) {
                         txResult.getOrNull()?.let {
                             transactions.add(it)
-                            Log.d(TAG, "Transaction ${index + 1} loaded: ${it.type} ${it.amount} SOL")
                         }
                     } else {
-                        Log.w(TAG, "Transaction ${index + 1} failed: ${txResult.exceptionOrNull()?.message}")
+                        Log.w(TAG, "Transaction lookup failed")
                     }
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed to get transaction $signature: ${e.message}", e)
+                    Log.w(TAG, "Transaction lookup failed")
                     // Continue with other transactions
                 }
             }
-
-            Log.i(TAG, "=== COMPLETED: Loaded ${transactions.size}/${signatures.size} transactions ===")
             Result.success(transactions)
 
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to fetch transactions", e)
+            Log.e(TAG, "Failed to fetch transactions")
             Result.failure(e)
         }
     }
@@ -232,7 +211,6 @@ class SolanaService(private val context: Context) {
                 val error = jsonResponse.getJSONObject("error")
                 val errorCode = error.optInt("code", -1)
                 val errorMessage = error.optString("message", "Unknown RPC error")
-                Log.e(TAG, "getTransaction RPC error $errorCode: $errorMessage")
                 return Result.failure(IOException("RPC error $errorCode: $errorMessage"))
             }
 
@@ -301,7 +279,7 @@ class SolanaService(private val context: Context) {
             )
 
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to parse transaction $signature", e)
+            Log.e(TAG, "Failed to parse transaction")
             return Result.failure(e)
         }
     }
@@ -313,8 +291,6 @@ class SolanaService(private val context: Context) {
      */
     suspend fun getTokenAccounts(publicKey: String): Result<List<TokenAccount>> = withContext(Dispatchers.IO) {
         try {
-            Log.d(TAG, "Fetching token accounts for: $publicKey")
-
             // Build JSON-RPC 2.0 request for SPL token accounts
             val rpcRequest = JSONObject().apply {
                 put("jsonrpc", "2.0")
@@ -338,7 +314,6 @@ class SolanaService(private val context: Context) {
                 val error = jsonResponse.getJSONObject("error")
                 val errorCode = error.optInt("code", -1)
                 val errorMessage = error.optString("message", "Unknown RPC error")
-                Log.e(TAG, "getTokenAccounts RPC error $errorCode: $errorMessage")
                 return@withContext Result.failure(IOException("RPC error $errorCode: $errorMessage"))
             }
 
@@ -383,16 +358,14 @@ class SolanaService(private val context: Context) {
                         )
                     }
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed to parse token account: ${e.message}")
+                    Log.w(TAG, "Failed to parse token account")
                     continue
                 }
             }
-
-            Log.i(TAG, "Found ${tokenAccounts.size} token accounts")
             Result.success(tokenAccounts)
 
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to fetch token accounts", e)
+            Log.e(TAG, "Failed to fetch token accounts")
             Result.failure(e)
         }
     }
@@ -408,8 +381,6 @@ class SolanaService(private val context: Context) {
         limit: Int = 10
     ): Result<List<String>> = withContext(Dispatchers.IO) {
         try {
-            Log.d(TAG, "Fetching transaction signatures for: $publicKey")
-
             // Build JSON-RPC 2.0 request
             val rpcRequest = JSONObject().apply {
                 put("jsonrpc", "2.0")
@@ -430,7 +401,6 @@ class SolanaService(private val context: Context) {
                 val error = jsonResponse.getJSONObject("error")
                 val errorCode = error.optInt("code", -1)
                 val errorMessage = error.optString("message", "Unknown RPC error")
-                Log.e(TAG, "getSignaturesForAddress RPC error $errorCode: $errorMessage")
                 return@withContext Result.failure(IOException("RPC error $errorCode: $errorMessage"))
             }
 
@@ -442,12 +412,10 @@ class SolanaService(private val context: Context) {
                 val signature = item.getString("signature")
                 signatures.add(signature)
             }
-
-            Log.i(TAG, "Found ${signatures.size} transaction signatures")
             Result.success(signatures)
 
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to fetch transaction signatures", e)
+            Log.e(TAG, "Failed to fetch transaction signatures")
             Result.failure(e)
         }
     }
@@ -471,9 +439,6 @@ class SolanaService(private val context: Context) {
         memo: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
-            Log.d(TAG, "Sending $amountSOL SOL from $fromPublicKey to $toPublicKey" +
-                    (if (memo != null) " with memo: $memo" else ""))
-
             // Convert SOL to lamports
             val lamports = (amountSOL * LAMPORTS_PER_SOL).toLong()
 
@@ -537,11 +502,10 @@ class SolanaService(private val context: Context) {
             }
 
             val txSignature = broadcastResult.getOrNull()!!
-            Log.i(TAG, "Transaction sent successfully: $txSignature")
             return@withContext Result.success(txSignature)
 
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to send transaction", e)
+            Log.e(TAG, "Failed to send transaction")
             Result.failure(e)
         }
     }
@@ -718,23 +682,14 @@ class SolanaService(private val context: Context) {
             if (jsonResponse.has("error")) {
                 val error = jsonResponse.getJSONObject("error")
                 val errorMessage = error.optString("message", "Unknown error")
-                Log.e(TAG, "Broadcast error: $errorMessage")
-                val data = error.optJSONObject("data")
-                val logs = data?.optJSONArray("logs")
-                if (logs != null) {
-                    for (i in 0 until logs.length()) {
-                        Log.e(TAG, "TX log[$i]: ${logs.optString(i)}")
-                    }
-                }
                 return Result.failure(IOException("Transaction failed: $errorMessage"))
             }
 
             val result = jsonResponse.getString("result")
-            Log.i(TAG, "Transaction broadcast successful: $result")
             return Result.success(result)
 
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to broadcast transaction", e)
+            Log.e(TAG, "Failed to broadcast transaction")
             return Result.failure(e)
         }
     }
@@ -762,19 +717,16 @@ class SolanaService(private val context: Context) {
                 val error = jsonResponse.getJSONObject("error")
                 val errorCode = error.optInt("code", -1)
                 val errorMessage = error.optString("message", "Unknown RPC error")
-                Log.e(TAG, "getRecentBlockhash RPC error $errorCode: $errorMessage")
                 return Result.failure(IOException("RPC error $errorCode: $errorMessage"))
             }
 
             val result = jsonResponse.getJSONObject("result")
             val value = result.getJSONObject("value")
             val blockhash = value.getString("blockhash")
-
-            Log.i(TAG, "Got recent blockhash: $blockhash")
             return Result.success(blockhash)
 
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to get recent blockhash", e)
+            Log.e(TAG, "Failed to get recent blockhash")
             return Result.failure(e)
         }
     }
@@ -786,18 +738,14 @@ class SolanaService(private val context: Context) {
      */
     suspend fun getSolPrice(): Result<Double> = withContext(Dispatchers.IO) {
         try {
-            Log.d(TAG, "Fetching SOL price from CoinGecko")
-
             val responseBody = torGet(COINGECKO_API)
             val json = JSONObject(responseBody)
             val solana = json.getJSONObject("solana")
             val priceUSD = solana.getDouble("usd")
-
-            Log.i(TAG, "SOL price: $$priceUSD")
             Result.success(priceUSD)
 
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to fetch SOL price", e)
+            Log.e(TAG, "Failed to fetch SOL price")
             Result.failure(e)
         }
     }
@@ -811,12 +759,10 @@ class SolanaService(private val context: Context) {
      */
     suspend fun getTransactionFee(): Result<Double> = withContext(Dispatchers.IO) {
         try {
-            Log.d(TAG, "Fetching recent prioritization fees from network")
-
             val baseFee = 5000L
 
             val rpcBody = """{"jsonrpc":"2.0","id":1,"method":"getRecentPrioritizationFees","params":[[]]}"""
-            val responseBody = rpcPost(HELIUS_RPC_URL, rpcBody)
+            val responseBody = rpcPost(MAINNET_RPC_URL, rpcBody)
             val json = JSONObject(responseBody)
             val result = json.optJSONArray("result")
 
@@ -835,18 +781,15 @@ class SolanaService(private val context: Context) {
                     fees.sort()
                     val percentile75Index = (fees.size * 0.75).toInt().coerceAtMost(fees.size - 1)
                     priorityFee = fees[percentile75Index]
-                    Log.d(TAG, "75th percentile priority fee: $priorityFee lamports")
                 }
             }
 
             val totalFeeLamports = baseFee + priorityFee
             val feeSOL = totalFeeLamports.toDouble() / LAMPORTS_PER_SOL
-
-            Log.i(TAG, "Transaction fee: $feeSOL SOL (base: $baseFee, priority: $priorityFee lamports)")
             Result.success(feeSOL)
 
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to fetch transaction fee, using base fee", e)
+            Log.e(TAG, "Failed to fetch transaction fee, using base fee")
             val baseFee = 5000L
             val feeSOL = baseFee.toDouble() / LAMPORTS_PER_SOL
             Result.success(feeSOL)
@@ -861,20 +804,15 @@ class SolanaService(private val context: Context) {
      */
     suspend fun signMessage(message: String): Result<String> = withContext(Dispatchers.IO) {
         try {
-            Log.d(TAG, "Signing message for wallet authentication")
-
             // Sign message using KeyManager (uses Ed25519 signing key)
             val messageBytes = message.toByteArray(Charsets.UTF_8)
             val signatureBytes = keyManager.signData(messageBytes)
 
             // Return signature as hex (no 0x prefix - Crust format)
             val signatureHex = signatureBytes.joinToString("") { "%02x".format(it) }
-
-            Log.i(TAG, "Successfully signed message (hex format, no prefix)")
-            Log.d(TAG, "Signature length: ${signatureBytes.size} bytes")
             Result.success(signatureHex)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to sign message", e)
+            Log.e(TAG, "Failed to sign message")
             Result.failure(e)
         }
     }

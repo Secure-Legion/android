@@ -7,7 +7,7 @@ description = "Portable per-device authorization for Secure's account-scoped gro
 
 [dependencies]
 secure-device-protocol = { path = "../device-protocol" }
-securelegion = { path = "../../shared-rust/rust-core", default-features = false, features = ["std"] }
+securelegion = { package = "secure-group-crdt", path = "../../../../securelegion-crypto/group-crdt" }
 ed25519-dalek = { version = "2.1", features = ["zeroize"] }
 serde = { version = "1", features = ["derive"] }
 ciborium = "0.2"

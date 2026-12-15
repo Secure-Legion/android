@@ -13,9 +13,9 @@ not implement independent group messaging in the iOS app. Do not advertise
 
 ## Build on Mac
 
-Preserve this source layout: `mobile/group-native`, `rust/group-protocol`,
-`rust/device-protocol`, `rust/src/group_ffi.rs`, `shared-rust/rust-core` and
-`shared-rust/securelegion-crypto`. The all-in-one handoff includes these sources.
+For a native rebuild, initialize the private `securelegion-crypto` submodule at
+the Android repository root. The group engine imports its `group-crdt` crate.
+Keep the repository layout intact and leave private Rust sources in the submodule.
 
 With Rust, Xcode and the `aarch64-apple-ios` / `aarch64-apple-ios-sim` Rust targets
 installed, from the portable-source directory:
