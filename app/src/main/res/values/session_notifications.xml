@@ -1,0 +1,4 @@
+<resources>
+    <string name="signed_out_title">Signed out of Secure</string>
+    <string name="signed_out_action">Tap to sign back in</string>
+</resources>

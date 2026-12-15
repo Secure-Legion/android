@@ -31,7 +31,7 @@ object SecureWipe {
         Log.w(TAG, "Starting cryptographic account wipe")
 
         bestEffort("mark session locked") {
-            SessionManager.setLocked(appContext)
+            SessionManager.setLocked(appContext, promptForSignIn = false)
         }
         bestEffort("cancel background work") {
             WorkManager.getInstance(appContext).cancelAllWork()

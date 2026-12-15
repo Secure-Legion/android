@@ -206,6 +206,9 @@ class VoiceTorService : Service() {
             notificationManager.createNotificationChannel(channel)
         }
 
+        if (com.securelegion.utils.SessionManager.needsSignIn) {
+            return SignInNotification.build(this, CHANNEL_ID)
+        }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Voice Tor Service")
             .setContentText(message)

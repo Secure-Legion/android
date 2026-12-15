@@ -1,7 +1,9 @@
 package com.securelegion.utils
 
 import android.content.Context
-import java.util.concurrent.atomic.AtomicBoolean
+import android.util.Log
+import com.securelegion.services.TorService
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * SessionManager - Tracks whether the app is currently unlocked
@@ -17,20 +19,36 @@ import java.util.concurrent.atomic.AtomicBoolean
 object SessionManager {
     // Never persist authentication state. A new process always starts locked,
     // and notification intents must route through the real unlock flow.
-    private val unlocked = AtomicBoolean(false)
+    // A cold process starts locked even during account creation and passwordless startup.
+    // Only a session that actually requires authentication should show the reminder.
+    internal enum class State { LOCKED, SIGN_IN_REQUIRED, UNLOCKED }
+    private val state = AtomicReference(State.LOCKED)
+
+    internal val needsSignIn: Boolean get() = state.get() == State.SIGN_IN_REQUIRED
+
+    private fun transition(context: Context, next: State) {
+        val previous = state.getAndSet(next)
+        if (previous == next || (previous != State.SIGN_IN_REQUIRED && next != State.SIGN_IN_REQUIRED)) return
+        try {
+            TorService.refreshSessionNotification(context.applicationContext)
+        } catch (e: Exception) {
+            // A disabled channel or unavailable notification service must never block sign-in.
+            Log.w("SessionManager", "Could not refresh sign-in notification", e)
+        }
+    }
 
     /**
      * Mark the app as unlocked (user successfully authenticated)
      */
-    fun setUnlocked(@Suppress("UNUSED_PARAMETER") context: Context) {
-        unlocked.set(true)
+    fun setUnlocked(context: Context) {
+        transition(context, State.UNLOCKED)
     }
 
     /**
      * Mark the app as locked (user on lock screen or auto-lock triggered)
      */
-    fun setLocked(@Suppress("UNUSED_PARAMETER") context: Context) {
-        unlocked.set(false)
+    fun setLocked(context: Context, promptForSignIn: Boolean = true) {
+        transition(context, if (promptForSignIn) State.SIGN_IN_REQUIRED else State.LOCKED)
     }
 
     /**
@@ -38,7 +56,7 @@ object SessionManager {
      * Returns true if user has authenticated and is using the app
      */
     fun isUnlocked(@Suppress("UNUSED_PARAMETER") context: Context): Boolean {
-        return unlocked.get()
+        return state.get() == State.UNLOCKED
     }
 
     /**

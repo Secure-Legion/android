@@ -9,7 +9,11 @@ import android.content.Intent
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.os.UserManagerCompat
+import com.securelegion.SecureRuntime
 import com.securelegion.LockActivity
+import com.securelegion.services.SignInNotification
+import com.securelegion.utils.SessionManager
 import com.securelegion.R
 import com.securelegion.crypto.KeyManager
 import com.securelegion.services.TorService
@@ -27,7 +31,6 @@ class BootReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "BootReceiver"
-        private const val BOOT_NOTIFICATION_ID = 9901
         private const val CHANNEL_ID = "boot_restart_channel"
     }
 
@@ -55,6 +58,10 @@ class BootReceiver : BroadcastReceiver() {
         // Android includes system extras (e.g. android.intent.extra.user_handle) so we
         // must not reject broadcasts with extras present.
 
+        // Wait for Android to make encrypted account storage available.
+        if (!UserManagerCompat.isUserUnlocked(context)) return
+        SecureRuntime.initializeAfterUnlock(context)
+
         Log.i(TAG, "Device boot completed (action=$action) - initializing Secure Legion services")
 
         try {
@@ -78,13 +85,13 @@ class BootReceiver : BroadcastReceiver() {
 
             Log.i(TAG, "Account found - starting background services")
 
-            // Show a visible notification that the app is restarting
-            showBootNotification(context)
-
             // 1. Start TorService (foreground service) — respect the user's Secure Network kill-switch
             if (TorService.isUserDisabled(context)) {
                 Log.i(TAG, "TorService auto-start skipped — user disabled Tor on Secure Network page")
             } else {
+                if (!SessionManager.needsSignIn && !TorService.isRunning()) {
+                    showBootNotification(context)
+                }
                 val torIntent = Intent(context, TorService::class.java)
                 torIntent.action = TorService.ACTION_START_TOR
                 context.startForegroundService(torIntent)
@@ -138,6 +145,6 @@ class BootReceiver : BroadcastReceiver() {
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
 
-        notificationManager.notify(BOOT_NOTIFICATION_ID, notification)
+        notificationManager.notify(SignInNotification.BOOT_ID, notification)
     }
 }

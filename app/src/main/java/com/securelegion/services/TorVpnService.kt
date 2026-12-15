@@ -320,6 +320,9 @@ class TorVpnService : VpnService(), ISocketProtect {
     }
 
     private fun createNotification(message: String): Notification {
+        if (com.securelegion.utils.SessionManager.needsSignIn) {
+            return SignInNotification.build(this, NOTIFICATION_CHANNEL_ID)
+        }
         // Use TorService's notification - it will be updated with combined stats
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP

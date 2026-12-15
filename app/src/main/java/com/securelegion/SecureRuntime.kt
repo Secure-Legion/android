@@ -3,6 +3,8 @@ package com.securelegion
 import android.content.Context
 import android.util.Log
 import androidx.core.os.UserManagerCompat
+import com.securelegion.utils.BiometricAuthHelper
+import com.securelegion.utils.SessionManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -60,6 +62,11 @@ object SecureRuntime {
             try {
                 val keyManager = com.securelegion.crypto.KeyManager.getInstance(app)
                 if (keyManager.isInitialized()) {
+                    if (SessionManager.isLocked(app) &&
+                        (keyManager.hasUserDefinedPassword() || BiometricAuthHelper(app).isBiometricEnabled())
+                    ) {
+                        SessionManager.setLocked(app)
+                    }
                     val shutdownFile = File(app.filesDir, "tor/last_shutdown_time")
                     val recentShutdown = try {
                         shutdownFile.exists() &&

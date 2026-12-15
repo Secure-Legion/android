@@ -36,6 +36,7 @@ import com.securelegion.crypto.TorManager
 import com.securelegion.crypto.RustBridge
 import com.securelegion.crypto.KeyChainManager
 import com.securelegion.utils.ThemedToast
+import com.securelegion.utils.SessionManager
 import com.securelegion.workers.FriendRequestWorker
 import com.securelegion.workers.TorHealthMonitorWorker
 import com.securelegion.network.TransportGate
@@ -628,10 +629,6 @@ class TorService : Service() {
 
         // Update notification
         updateNotification("Connected to Tor")
-
-        // Dismiss boot restart notification (if present from BootReceiver)
-        val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        notificationManager.cancel(9901)
 
         // Bridges removed — Arti uses direct connections only
 
@@ -1684,6 +1681,18 @@ class TorService : Service() {
 
         fun isRunning(): Boolean = running
 
+        // Bandwidth refreshes pause in the background, so refresh immediately on lock/unlock.
+        internal fun refreshSessionNotification(context: Context) {
+            val service = instance
+            if (service != null && running && !isUserDisabled(context)) {
+                service.updateNotification(service.computeNotificationStatus())
+            } else if (SessionManager.needsSignIn && !isUserDisabled(context)) {
+                SignInNotification.showWhileWaiting(context)
+                return
+            }
+            SignInNotification.clearBootReminder(context)
+        }
+
         /**
          * Get current Tor state for UI status indicators
          */
@@ -1783,6 +1792,7 @@ class TorService : Service() {
          * Start the Tor service
          */
         fun start(context: Context) {
+            if (isUserDisabled(context)) return
             val intent = Intent(context, TorService::class.java).apply {
                 action = ACTION_START_TOR
             }
@@ -2343,6 +2353,7 @@ class TorService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
             Log.i(TAG, "startForeground() called immediately in onStartCommand")
+            SignInNotification.clearBootReminder(this)
 
             // CRITICAL: Mark service as running so poller threads don't immediately exit.
             // Previously only set in onTorReady() or deprecated startTorService(),
@@ -8943,6 +8954,8 @@ class TorService : Service() {
     }
 
     private fun createNotification(status: String): Notification {
+        if (SessionManager.needsSignIn) return SignInNotification.build(this, CHANNEL_ID)
+
         // Skip LockActivity if no password is set or app is already unlocked.
         val isUnlocked = com.securelegion.utils.SessionManager.isUnlocked(this)
         val hasPassword = try {
