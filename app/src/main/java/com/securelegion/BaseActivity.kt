@@ -207,6 +207,7 @@ abstract class BaseActivity : AppCompatActivity() {
             !com.securelegion.utils.BiometricAuthHelper(this).isBiometricEnabled()) {
             Log.i(TAG, "Auto-lock: no lock set - closing app on inactivity")
             keyManager.clearSeedCache()
+            com.securelegion.utils.SessionManager.setLocked(this, promptForSignIn = false)
             finishAffinity()
             return
         }

@@ -12,18 +12,20 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.doOnNextLayout
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import com.securelegion.crypto.KeyManager
 import com.securelegion.database.SecureLegionDatabase
+import com.securelegion.services.TorService
 import com.securelegion.utils.BiometricAuthHelper
 import com.securelegion.utils.GlassDialog
 import com.securelegion.utils.SecureWipe
+import com.securelegion.utils.SessionManager
 import com.securelegion.utils.ThemedToast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -32,14 +34,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
 
     companion object {
+        internal const val ACTION_CONNECT = "com.securelegion.action.CONNECT_TUNNEL"
         private const val DURESS_ALERT_DEADLINE_MS = 2_500L
     }
 
-    private lateinit var passwordSection: LinearLayout
     private lateinit var biometricHelper: BiometricAuthHelper
-    private var hasWallet = false
     private var isProcessingDistress = false
-    private var hasAuthenticated = false // Track if user successfully authenticated
     private var isPasswordVisible = false // Track password visibility state
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,9 +49,7 @@ class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
 
         // Check if wallet exists BEFORE calling super.onCreate() to prevent any UI flash
         val keyManager = KeyManager.getInstance(this)
-        hasWallet = keyManager.isInitialized()
-
-        if (!hasWallet) {
+        if (!keyManager.isInitialized()) {
             // No wallet - this shouldn't happen as SplashActivity should redirect
             // Finish immediately without showing any UI
             super.onCreate(savedInstanceState)
@@ -71,52 +69,115 @@ class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
 
         super.onCreate(savedInstanceState)
 
-        // Mark app as locked (user needs to authenticate)
-        com.securelegion.utils.SessionManager.setLocked(this)
-        Log.d("LockActivity", "App locked - user on lock screen")
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
+            cancelConnectRequest()
+        }
+        if (intent.action == ACTION_CONNECT && SessionManager.isUnlocked(this)) {
+            openMessagesAndConnect()
+            return
+        }
 
-        // Security: Prevent screenshots and screen recording on lock screen
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_SECURE,
-            WindowManager.LayoutParams.FLAG_SECURE
-        )
+        biometricHelper = BiometricAuthHelper(this)
+        val hasPassword = keyManager.hasUserDefinedPassword()
+        val biometricEnabled = biometricHelper.isBiometricEnabled()
+        val needsSignIn = hasPassword || biometricEnabled
+        SessionManager.setLocked(this, promptForSignIn = needsSignIn)
 
-        // Wallet exists - show lock screen UI
-        Log.d("LockActivity", "Wallet exists, showing password unlock")
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        if (needsSignIn) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
 
-        // Security: Show lock screen over keyguard
-        setShowWhenLocked(true)
-        setTurnScreenOn(true)
-
-        // Security: Disable back gesture navigation
+        // Keep the lock screen on the task. Never restart it over the launcher or recovery.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                // Do nothing - prevent back navigation
+                cancelConnectRequest()
+                moveTaskToBack(true)
             }
         })
 
         setContentView(R.layout.activity_lock)
-
-        passwordSection = findViewById(R.id.passwordSection)
-        biometricHelper = BiometricAuthHelper(this)
-
-        passwordSection.visibility = View.VISIBLE
-        setupBiometricUI()
-        setupClickListeners()
         setupForgotPasswordText()
+        if (!needsSignIn) {
+            setupPasswordlessUnlock(keyManager)
+            return
+        }
 
-        // If user has no custom password (passwordless account with biometric only),
-        // hide password input + show iOS-style biometric layout: [SECURE] + fingerprint + [LOGIN]
-        if (!keyManager.hasUserDefinedPassword()) {
-            passwordSection.visibility = View.GONE
-            findViewById<View>(R.id.unlockButton)?.visibility = View.GONE
-            findViewById<View>(R.id.secureLabel)?.visibility = View.VISIBLE
-            findViewById<View>(R.id.loginLabel)?.visibility = View.VISIBLE
-            // Auto-prompt biometric if available
-            if (biometricHelper.isBiometricEnabled()) {
+        setupBiometricUI()
+        if (hasPassword) {
+            setupClickListeners()
+        } else {
+            findViewById<View>(R.id.passwordSection).visibility = View.GONE
+            findViewById<View>(R.id.secureLabel).visibility = View.VISIBLE
+            val label = findViewById<TextView>(R.id.loginLabel)
+            label.visibility = View.VISIBLE
+            // Keep retry available even when the sensor is temporarily unavailable.
+            findViewById<View>(R.id.biometricButton).visibility = View.VISIBLE
+            if (biometricHelper.isBiometricAvailable() == BiometricAuthHelper.BiometricStatus.AVAILABLE) {
                 authenticateWithBiometric()
+            } else {
+                label.letterSpacing = 0f
+                label.setText(R.string.biometric_retry_hint)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
+    private fun cancelConnectRequest() {
+        if (intent.action == ACTION_CONNECT) intent.action = null
+    }
+
+    private fun openMessagesAndConnect() {
+        cancelConnectRequest()
+        // Finishing alone would uncover whichever screen was behind the notification.
+        startActivity(Intent(this, MainActivity::class.java).apply {
+            action = ACTION_CONNECT
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        })
+        finish()
+    }
+
+    private fun setupPasswordlessUnlock(keyManager: KeyManager) {
+        findViewById<View>(R.id.passwordInputContainer).visibility = View.GONE
+        val title = findViewById<TextView>(R.id.signInTitle)
+        val hint = findViewById<TextView>(R.id.subtitleText)
+        val retry = findViewById<TextView>(R.id.unlockButton)
+        val recovery = findViewById<View>(R.id.forgotPasswordText)
+        retry.setText(R.string.unlock_retry)
+        retry.setOnClickListener {
+            title.setText(R.string.unlock_in_progress)
+            hint.visibility = View.GONE
+            retry.visibility = View.GONE
+            recovery.visibility = View.GONE
+            lifecycleScope.launch {
+                val unlocked = withContext(Dispatchers.IO) {
+                    try {
+                        val credential = keyManager.getSystemPassword()
+                        credential != null && keyManager.unlockSeed(credential)
+                    } catch (e: Exception) {
+                        Log.w("LockActivity", "Passwordless unlock failed", e)
+                        false
+                    }
+                }
+                lifecycle.withResumed {
+                    if (unlocked) {
+                        unlockApp()
+                    } else {
+                        title.setText(R.string.unlock_retry_title)
+                        hint.setText(R.string.unlock_retry_hint)
+                        hint.visibility = View.VISIBLE
+                        retry.visibility = View.VISIBLE
+                        recovery.visibility = View.VISIBLE
+                    }
+                }
+            }
+        }
+        retry.performClick()
     }
 
     private fun setupBiometricUI() {
@@ -170,13 +231,16 @@ class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
                 // Verify password still matches
                 if (keyManager.verifyDevicePassword(password)) {
                     // Migrate if needed, then unlock seed
-                    if (!keyManager.isSeedWrapped()) {
+                    val unlocked = if (!keyManager.isSeedWrapped()) {
                         keyManager.migrateToWrappedSeed(password)
                     } else {
                         keyManager.unlockSeed(password)
                     }
+                    if (!unlocked) {
+                        ThemedToast.show(this, getString(R.string.unlock_retry_title))
+                        return@authenticateWithBiometric
+                    }
                     resetFailedAttempts()
-                    hasAuthenticated = true
                     unlockApp()
                 } else {
                     Log.e("LockActivity", "Biometric-decrypted password doesn't match")
@@ -276,9 +340,6 @@ class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
 
                 // Reset failed attempts counter on successful login
                 resetFailedAttempts()
-
-                // Mark as authenticated to prevent onStop from restarting lock screen
-                hasAuthenticated = true
 
                 // Check if account setup is complete (has wallet, contact card, AND username)
                 if (!keyManager.isAccountSetupComplete()) {
@@ -409,21 +470,14 @@ class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
      * Unlock the app and navigate to MainActivity
      */
     private fun unlockApp() {
-        // Start TorService now that the seed is unlocked. BootReceiver skips starting
-        // it when the seed is wrapped, so this is the first chance for inbound message
-        // handlers to safely derive the DB passphrase. Idempotent — if TorService is
-        // already running this is a no-op (KEEP_ALIVE-style start).
-        try {
-            if (com.securelegion.services.TorService.isUserDisabled(this)) {
-                Log.i("LockActivity", "TorService auto-start skipped — user disabled Tor on Secure Network page")
-            } else {
-                val torIntent = Intent(this, com.securelegion.services.TorService::class.java)
-                torIntent.action = com.securelegion.services.TorService.ACTION_START_TOR
-                startForegroundService(torIntent)
-                Log.i("LockActivity", "TorService started after unlock")
+        // An explicit connection request is handled after authentication completes.
+        // Ordinary unlocks continue to honor the user's Tunnel switch.
+        if (intent.action != ACTION_CONNECT) {
+            try {
+                TorService.start(this)
+            } catch (e: Exception) {
+                Log.e("LockActivity", "Failed to start TorService after unlock", e)
             }
-        } catch (e: Exception) {
-            Log.e("LockActivity", "Failed to start TorService after unlock", e)
         }
 
         // Check if user has confirmed their seed phrase backup
@@ -477,9 +531,13 @@ class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
         Log.d("LockActivity", "Cleared auto-lock pause time")
 
         // Mark app as unlocked (user successfully authenticated)
-        com.securelegion.utils.SessionManager.setUnlocked(this)
+        SessionManager.setUnlocked(this)
         Log.d("LockActivity", "App unlocked - session active")
 
+        if (intent.action == ACTION_CONNECT) {
+            openMessagesAndConnect()
+            return
+        }
         startActivity(nextIntent)
         finish()
     }
@@ -750,25 +808,4 @@ class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
         return ((remainingMs / 1000) + 1).toInt().coerceAtLeast(0)
     }
 
-    override fun onPause() {
-        super.onPause()
-        // Security: If lock screen is paused (user tries to leave), immediately bring it back
-        if (hasWallet && !isFinishing) {
-            Log.w("LockActivity", "Lock screen paused - preventing bypass")
-        }
-    }
-
-    override fun onStop() {
-        super.onStop()
-        // Security: If user tries to minimize/leave lock screen, restart it on top
-        // BUT: Don't restart if user successfully authenticated (prevents double login)
-        if (hasWallet && !isFinishing && !hasAuthenticated) {
-            Log.w("LockActivity", "Lock screen stopped without authentication - restarting on top")
-            val intent = Intent(this, LockActivity::class.java)
-            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                          Intent.FLAG_ACTIVITY_CLEAR_TASK or
-                          Intent.FLAG_ACTIVITY_NO_HISTORY
-            startActivity(intent)
-        }
-    }
 }

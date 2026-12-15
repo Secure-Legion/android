@@ -75,6 +75,7 @@
 
                 <!-- Password Input Container -->
                 <RelativeLayout
+                    android:id="@+id/passwordInputContainer"
                     android:layout_width="match_parent"
                     android:layout_height="60dp"
                     android:background="@drawable/lock_password_input_bg"

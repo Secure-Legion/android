@@ -1,4 +1,14 @@
 <resources>
     <string name="signed_out_title">Signed out of Secure</string>
     <string name="signed_out_action">Tap to sign back in</string>
+    <string name="tunnel_off_title">Secure Disconnected</string>
+    <string name="tunnel_off_action">Tap to connect and receive messages</string>
+    <string name="tunnel_off_locked_action">Tap to sign in and connect</string>
+    <string name="tunnel_connect_failed">Couldn’t start the tunnel. Tap to try again.</string>
+    <string name="tunnel_connecting">Connecting…</string>
+    <string name="unlock_in_progress">Unlocking Secure…</string>
+    <string name="unlock_retry_title">Couldn’t unlock Secure</string>
+    <string name="unlock_retry_hint">Unlock your device and try again.</string>
+    <string name="unlock_retry">Try again</string>
+    <string name="biometric_retry_hint">Biometric unlock is unavailable. Tap the fingerprint to try again.</string>
 </resources>

@@ -62,10 +62,14 @@ object SecureRuntime {
             try {
                 val keyManager = com.securelegion.crypto.KeyManager.getInstance(app)
                 if (keyManager.isInitialized()) {
+                    runCatching { com.securelegion.services.SignInNotification.clearLegacyReminder(app) }
                     if (SessionManager.isLocked(app) &&
                         (keyManager.hasUserDefinedPassword() || BiometricAuthHelper(app).isBiometricEnabled())
                     ) {
                         SessionManager.setLocked(app)
+                    }
+                    if (com.securelegion.services.TorService.isUserDisabled(app)) {
+                        com.securelegion.services.TorService.refreshSessionNotification(app)
                     }
                     val shutdownFile = File(app.filesDir, "tor/last_shutdown_time")
                     val recentShutdown = try {

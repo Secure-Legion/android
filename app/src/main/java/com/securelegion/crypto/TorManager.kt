@@ -9,6 +9,7 @@ import android.os.Build
 import android.util.Log
 import okhttp3.OkHttpClient
 import com.securelegion.network.OkHttpProvider
+import com.securelegion.services.TorService
 import java.io.File
 import com.securelegion.SecureLegionApplication
 
@@ -205,6 +206,10 @@ class TorManager(private val context: Context) {
      * Prevents concurrent initializations - queues callbacks if already initializing
      */
     fun initializeAsync(onComplete: (Boolean, String?) -> Unit) {
+        if (TorService.isUserDisabled(context)) {
+            onComplete(false, null)
+            return
+        }
         // LOG WHO IS CALLING THIS (stack trace)
         val caller = Thread.currentThread().stackTrace.getOrNull(3)?.let {
             "${it.className}.${it.methodName}:${it.lineNumber}"
@@ -243,7 +248,6 @@ class TorManager(private val context: Context) {
                     Log.w(TAG, "Deleting stale ControlSocket on startup (in-process Tor guarantees stale)")
                     controlSocketFile.delete()
                 }
-                val alreadyRunning = false
 
                 // Create Tor data directory
                 torDataDir = File(context.filesDir, "tor")
@@ -313,45 +317,17 @@ class TorManager(private val context: Context) {
 
                 Log.d(TAG, "Torrc written to: ${torrc.absolutePath}")
 
-                if (!alreadyRunning || needsUpdate) {
-                    // If Tor is running but torrc changed, restart it to pick up new config
-                    if (alreadyRunning && needsUpdate) {
-                        Log.i(TAG, "Torrc configuration changed - restarting Tor to apply changes...")
-                        try {
-                            // Stop TorService first
-                            val stopIntent = Intent(context, com.securelegion.services.TorService::class.java)
-                            context.stopService(stopIntent)
-
-                            // Give Tor time to shut down
-                            Thread.sleep(2000)
-                            Log.d(TAG, "TorService stopped")
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Error stopping TorService: ${e.message}")
-                        }
-                    }
-
-                    Log.w(TAG, "========== STARTING FOREGROUND SERVICE + TOR DAEMON ==========")
-
-                    // Step 1: Start our custom TorService as foreground (keeps process alive)
-                    // Uses KEEP_ALIVE action to avoid calling initializeAsync() again (circular dependency)
-                    val keepAliveIntent = Intent(context, com.securelegion.services.TorService::class.java)
-                    keepAliveIntent.action = com.securelegion.services.TorService.ACTION_KEEP_ALIVE
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                        context.startForegroundService(keepAliveIntent)
-                    } else {
-                        context.startService(keepAliveIntent)
-                    }
-                    Log.i(TAG, "Custom TorService started as foreground (KEEP_ALIVE)")
-
-                    // Step 2: Arti handles Tor in-process — no external daemon needed
-                    Log.i(TAG, "Arti in-process — no GP TorService to start")
-                } else {
-                    Log.d(TAG, "Tor already running and torrc unchanged")
-                }
-
+                // TorService is already in the foreground. A second start from this worker
+                // could resurrect the service after the user has switched the tunnel off.
+                check(!TorService.isUserDisabled(context)) { "Tunnel disabled during startup" }
                 // Initialize Rust TorManager + Arti (in-process Tor)
                 Log.d(TAG, "Initializing Arti (in-process Rust Tor)...")
                 val rustStatus = RustBridge.initializeTor()
+                // The native call can finish after onDestroy has already shut down Arti.
+                if (TorService.isUserDisabled(context)) {
+                    RustBridge.shutdownArti()
+                    throw IllegalStateException("Tunnel disabled during bootstrap")
+                }
                 Log.d(TAG, "Arti initialized: $rustStatus")
 
                 // Wait for Arti to bootstrap (up to 120s for slow networks)
@@ -362,6 +338,7 @@ class TorManager(private val context: Context) {
                 var artiReady = false
 
                 while (artiAttempts < maxArtiAttempts && !artiReady) {
+                    check(!TorService.isUserDisabled(context)) { "Tunnel disabled during bootstrap" }
                     try {
                         val bootstrapStatus = RustBridge.getBootstrapStatus()
                         if (bootstrapStatus >= 100) {
@@ -421,6 +398,7 @@ class TorManager(private val context: Context) {
                 // TorService will call startIncomingListener() after this callback completes
 
                 // Mark as initialized
+                check(!TorService.isUserDisabled(context)) { "Tunnel disabled during initialization" }
                 prefs.edit().putBoolean(KEY_TOR_INITIALIZED, true).apply()
 
                 // Mark as complete and notify all queued callbacks

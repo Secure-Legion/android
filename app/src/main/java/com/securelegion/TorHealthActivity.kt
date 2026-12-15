@@ -2,7 +2,6 @@ package com.securelegion
 
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -210,26 +209,11 @@ class TorHealthActivity : AppCompatActivity() {
     }
 
     private fun enableTorNetwork() {
-        TorService.setUserDisabled(this, false)
-        try {
-            val intent = Intent(this, TorService::class.java).apply {
-                action = TorService.ACTION_START_TOR
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(intent)
-            } else {
-                startService(intent)
-            }
-            // Re-arm the periodic health check after Tor is enabled. Its self-test
-            // supplies the fresh inbound proof used by the home status banner.
-            try {
-                com.securelegion.workers.TorHealthMonitorWorker.schedulePeriodicCheck(this)
-            } catch (e: Throwable) {
-                android.util.Log.w(TAG, "Failed to kick health monitor after toggle-on", e)
-            }
+        if (TorService.connectFromUserAction(this)) {
             ThemedToast.show(this, "Tor network enabled")
-        } catch (e: Throwable) {
-            ThemedToast.show(this, "Failed to start Tor: ${e.message}")
+        } else {
+            syncToggleFromPrefs()
+            ThemedToast.show(this, getString(R.string.tunnel_connect_failed))
         }
     }
 

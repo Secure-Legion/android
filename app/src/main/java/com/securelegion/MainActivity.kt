@@ -227,15 +227,16 @@ class MainActivity : BaseActivity() {
         scheduleSkippedKeyCleanupWorker()
 
 
-        // Start Tor foreground service (shows notification and handles Ping-Pong protocol)
-        startTorService()
-
-        // Observe Tor state and update status dot next to "Chats"
         observeTorStatus()
+        // Recreating a previous task must never replay an old tap and undo a later switch-off.
+        if (savedInstanceState == null && consumeConnectRequest(intent)) {
+            connectToNetwork()
+        } else {
+            startTorService()
+        }
 
-        // Tap status pill → Tor Health page
         findViewById<View>(R.id.torStatusPill)?.setOnClickListener {
-            startActivity(Intent(this, TorHealthActivity::class.java))
+            onNetworkStatusClick()
         }
 
         // Pull-down on chat list shows Tor status banner
@@ -451,16 +452,12 @@ class MainActivity : BaseActivity() {
             // but only re-poll Tor state every 5 ticks (~2s) — the underlying state machine
             // doesn't change fast enough to warrant tighter polling.
             var tick = 0
-            var baseLabel = ""
-            var lastState: TorService.TorState? = null
             while (isActive) {
                 val statusDot = findViewById<View>(R.id.torStatusDot)
                 val statusText = findViewById<android.widget.TextView>(R.id.torStatusText)
 
                 if (tick % 5 == 0) {
-                    val state = TorService.getCurrentTorState()
-                    lastState = state
-
+                    val state = networkDisplayState()
                     when (state) {
                         TorService.TorState.RUNNING -> {
                             val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
@@ -476,7 +473,7 @@ class MainActivity : BaseActivity() {
                                 state, hasValidatedInternet, bootstrap, circuits,
                                 TorService.getTransportGate()?.isOpenNow() == true
                             )
-                            baseLabel = when {
+                            torStatusLabel = when {
                                 !hasValidatedInternet -> {
                                     statusDot?.setBackgroundResource(R.drawable.status_dot_red)
                                     "Offline"
@@ -491,25 +488,21 @@ class MainActivity : BaseActivity() {
                                 }
                             }
                         }
-                        TorService.TorState.BOOTSTRAPPING -> {
+                        TorService.TorState.STARTING, TorService.TorState.BOOTSTRAPPING -> {
                             statusDot?.setBackgroundResource(R.drawable.status_dot_yellow)
-                            baseLabel = "Connecting"
-                        }
-                        TorService.TorState.STARTING -> {
-                            statusDot?.setBackgroundResource(R.drawable.status_dot_yellow)
-                            baseLabel = "Starting"
+                            torStatusLabel = "Connecting"
                         }
                         else -> {
                             statusDot?.setBackgroundResource(R.drawable.status_dot_red)
-                            baseLabel = "Disconnected"
+                            torStatusLabel = "Disconnected"
                         }
                     }
                 }
 
-                statusText?.text = if (baseLabel == "Connecting" || baseLabel == "Starting") {
-                    baseLabel + ".".repeat((tick % 3) + 1)
+                statusText?.text = if (torStatusLabel == "Connecting") {
+                    torStatusLabel + ".".repeat((tick % 3) + 1)
                 } else {
-                    baseLabel
+                    torStatusLabel
                 }
 
                 tick++
@@ -518,13 +511,54 @@ class MainActivity : BaseActivity() {
         }
     }
 
-    /**
-     * Show the Tor status banner with a slide-down animation.
-     * Auto-hides after 5 seconds. Tapping opens TorHealthActivity.
-     */
+    private var torStatusLabel = ""
+
+    private fun consumeConnectRequest(request: Intent): Boolean {
+        if (request.action != LockActivity.ACTION_CONNECT) return false
+        request.action = null
+        return request.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 &&
+            com.securelegion.utils.SessionManager.isUnlocked(this)
+    }
+
+    private fun networkDisplayState(): TorService.TorState {
+        if (TorService.isUserDisabled(this)) return TorService.TorState.OFF
+        val state = TorService.getCurrentTorState()
+        // During the post-shutdown delay the service has accepted the tap but is still OFF.
+        return if (state == TorService.TorState.OFF && TorService.isStartPending()) {
+            TorService.TorState.STARTING
+        } else state
+    }
+
+    private fun onNetworkStatusClick() {
+        when (networkDisplayState()) {
+            TorService.TorState.RUNNING -> {
+                if (TorService.getTransportGate()?.isOpenNow() == true) {
+                    startActivity(Intent(this, TorHealthActivity::class.java))
+                } else connectToNetwork()
+            }
+            TorService.TorState.STARTING, TorService.TorState.BOOTSTRAPPING -> Unit
+            else -> connectToNetwork()
+        }
+    }
+
+    private fun connectToNetwork() {
+        if (!TorService.connectFromUserAction(this)) {
+            ThemedToast.show(this, getString(R.string.tunnel_connect_failed))
+            return
+        }
+        // Reflect the accepted request immediately, before the next service status poll.
+        torStatusLabel = "Connecting"
+        findViewById<View>(R.id.torStatusDot).setBackgroundResource(R.drawable.status_dot_yellow)
+        findViewById<TextView>(R.id.torStatusText).setText(R.string.tunnel_connecting)
+        setupOnboardingCarousel()
+        findViewById<View>(R.id.torStatusBanner)?.visibility = View.GONE
+        ThemedToast.show(this, getString(R.string.tunnel_connecting))
+    }
+
+    /** Show the Tor status banner with a slide-down animation for five seconds. */
     private fun showTorStatusBanner() {
         val banner = findViewById<TextView>(R.id.torStatusBanner) ?: return
-        val state = TorService.getCurrentTorState()
+        val state = networkDisplayState()
         val bootstrapPercent = TorService.getBootstrapPercent()
 
         banner.text = when (state) {
@@ -559,21 +593,14 @@ class MainActivity : BaseActivity() {
             TorService.TorState.STARTING -> "Starting Tor..."
             TorService.TorState.ERROR -> "Tor reconnecting..."
             TorService.TorState.STOPPING -> "Tor stopping..."
-            TorService.TorState.OFF -> "No internet connection"
+            TorService.TorState.OFF -> getString(R.string.tunnel_off_action)
         }
 
         banner.visibility = View.VISIBLE
         banner.alpha = 0f
         banner.animate().alpha(1f).setDuration(200).start()
 
-        banner.setOnClickListener {
-            try {
-                val intent = Intent(this, TorHealthActivity::class.java)
-                startActivity(intent)
-            } catch (e: Exception) {
-                Log.w(TAG, "TorHealthActivity not available: ${e.message}")
-            }
-        }
+        banner.setOnClickListener { onNetworkStatusClick() }
 
         // Auto-hide after 5 seconds
         Handler(Looper.getMainLooper()).postDelayed({
@@ -653,6 +680,7 @@ class MainActivity : BaseActivity() {
             // Default: show chats tab (e.g., navMessages pressed from another activity)
             Log.d("MainActivity", "onNewIntent - showing chats tab (default)")
             showAllChatsTab()
+            if (consumeConnectRequest(intent)) connectToNetwork()
         }
 
         // Always refresh friend requests + badges on any intent (notification tap, etc.)
@@ -815,19 +843,13 @@ class MainActivity : BaseActivity() {
         val inflater = layoutInflater
         var visibleCount = 0
 
-        // Connect to Network: shown only when the user has toggled Secure Network OFF.
-        // Cannot be dismissed manually — it auto-disappears when Tor is re-enabled, which
-        // we catch by refreshing this carousel in onResume() after the user returns from
-        // the Secure Network page.
+        // Remove the connect card as soon as the service accepts the user's request.
         if (com.securelegion.services.TorService.isUserDisabled(this)) {
             val view = inflater.inflate(R.layout.item_onboarding_card, container, false)
             view.findViewById<TextView>(R.id.cardNumber).text = ""
             view.findViewById<TextView>(R.id.cardLabel).text = "Connect to Network"
             view.findViewById<ImageView>(R.id.cardIcon).setImageResource(R.drawable.ic_tor)
-            view.setOnClickListener {
-                val i = Intent(this, TorHealthActivity::class.java)
-                startActivity(i)
-            }
+            view.setOnClickListener { connectToNetwork() }
             view.findViewById<View>(R.id.cardDismiss).visibility = View.GONE
             container.addView(view)
             visibleCount++

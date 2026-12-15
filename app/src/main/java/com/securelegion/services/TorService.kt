@@ -1651,7 +1651,6 @@ class TorService : Service() {
 
         const val ACTION_START_TOR = "com.securelegion.action.START_TOR"
         const val ACTION_STOP_TOR = "com.securelegion.action.STOP_TOR"
-        const val ACTION_KEEP_ALIVE = "com.securelegion.action.KEEP_ALIVE"
         const val ACTION_NOTIFICATION_DELETED = "com.securelegion.action.NOTIFICATION_DELETED"
         const val ACTION_ACCEPT_MESSAGE = "com.securelegion.action.ACCEPT_MESSAGE"
         const val ACTION_DECLINE_MESSAGE = "com.securelegion.action.DECLINE_MESSAGE"
@@ -1681,12 +1680,18 @@ class TorService : Service() {
 
         fun isRunning(): Boolean = running
 
+        internal fun isStartPending(): Boolean = instance?.startTorRequested?.get() == true
+
         // Bandwidth refreshes pause in the background, so refresh immediately on lock/unlock.
         internal fun refreshSessionNotification(context: Context) {
+            if (isUserDisabled(context)) {
+                SignInNotification.showWhileWaiting(context, tunnelOff = true)
+                return
+            }
             val service = instance
-            if (service != null && running && !isUserDisabled(context)) {
+            if (service != null && running) {
                 service.updateNotification(service.computeNotificationStatus())
-            } else if (SessionManager.needsSignIn && !isUserDisabled(context)) {
+            } else if (SessionManager.needsSignIn) {
                 SignInNotification.showWhileWaiting(context)
                 return
             }
@@ -1803,6 +1808,34 @@ class TorService : Service() {
             }
         }
 
+        // Only the Tunnel switch and a deliberate notification tap may override the opt-out.
+        internal fun connectFromUserAction(context: Context): Boolean {
+            val wasDisabled = isUserDisabled(context)
+            if (!wasDisabled && isRunning()) {
+                if (isStartPending()) return true
+                if (getCurrentTorState() == TorState.RUNNING) {
+                    if (getTransportGate()?.isOpenNow() != true) requestRestart("user tapped connect")
+                    return true
+                }
+            }
+            if (wasDisabled) setUserDisabled(context, false)
+            try {
+                start(context)
+            } catch (e: Exception) {
+                if (wasDisabled) setUserDisabled(context, true)
+                Log.e(TAG, "Could not start the tunnel", e)
+                return false
+            }
+            if (wasDisabled) {
+                try {
+                    TorHealthMonitorWorker.schedulePeriodicCheck(context)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not schedule the tunnel health check", e)
+                }
+            }
+            return true
+        }
+
         // SharedPreferences-backed kill switch for the Secure Network page. When true,
         // BootReceiver + LockActivity auto-start paths skip starting TorService so the
         // user's opt-out survives restarts, reboots, and unlock flows.
@@ -1821,6 +1854,12 @@ class TorService : Service() {
                 .edit()
                 .putBoolean(PREF_TOR_DISABLED, disabled)
                 .apply()
+            try {
+                refreshSessionNotification(context.applicationContext)
+            } catch (e: Exception) {
+                // Notification failures must not interrupt a user-requested stop.
+                Log.w(TAG, "Could not refresh the tunnel reminder", e)
+            }
         }
 
         /**
@@ -2334,6 +2373,8 @@ class TorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.d(TAG, "onStartCommand: ${intent?.action}")
 
+        val tunnelOff = isUserDisabled(this)
+
         // CRITICAL: Call startForeground() IMMEDIATELY to avoid ForegroundServiceDidNotStartInTimeException
         // Android requires this within 5 seconds when service is started with startForegroundService()
         // We must call this BEFORE launching any coroutines or async work
@@ -2342,7 +2383,11 @@ class TorService : Service() {
             intent?.action != "com.securelegion.action.REPORT_SOCKS_FAILURE") {
 
             // Start foreground IMMEDIATELY (before any async work)
-            val notification = createNotification("Starting Tor...")
+            val notification = if (tunnelOff) {
+                SignInNotification.build(this, CHANNEL_ID, tunnelOff = true)
+            } else {
+                createNotification("Starting Tor...")
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(
                     NOTIFICATION_ID,
@@ -2353,6 +2398,13 @@ class TorService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
             Log.i(TAG, "startForeground() called immediately in onStartCommand")
+            // A queued foreground start must be acknowledged even if the user just
+            // switched off. Leave the standalone reminder in place and do no network work.
+            if (tunnelOff) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
             SignInNotification.clearBootReminder(this)
 
             // CRITICAL: Mark service as running so poller threads don't immediately exit.
@@ -2360,6 +2412,9 @@ class TorService : Service() {
             // but reconnection paths (KEEP_ALIVE + network change) bypass those methods.
             isServiceRunning = true
             running = true
+        } else if (tunnelOff) {
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         // Check if recovering from Android 15 foreground service timeout
@@ -2395,18 +2450,6 @@ class TorService : Service() {
             ACTION_RESTART_LISTENERS -> {
                 Log.i(TAG, "ACTION_RESTART_LISTENERS: re-creating Tor listeners")
                 serviceScope.launch { restartListeners("action_restart_listeners") }
-            }
-            ACTION_KEEP_ALIVE -> {
-                // TorManager sends KEEP_ALIVE to get the foreground service running while it
-                // handles the GP TorService daemon separately. We still need to start the
-                // bootstrap monitor + event listener so onTorReady() fires and the gate opens.
-                // torManager.initializeAsync() inside startTor() guards against double-init.
-                if (startTorRequested.compareAndSet(false, true)) {
-                    Log.i(TAG, "KEEP_ALIVE: Starting bootstrap monitoring alongside TorManager")
-                    serviceScope.launch { startTor() }
-                } else {
-                    Log.i(TAG, "KEEP_ALIVE: startTor already requested; skipping")
-                }
             }
             else -> {
                 if (startTorRequested.compareAndSet(false, true)) {
@@ -2551,6 +2594,8 @@ class TorService : Service() {
     }
 
     private suspend fun startTorLocked() {
+        kotlin.coroutines.coroutineContext.ensureActive()
+        if (isUserDisabled(this)) return
         Log.w(TAG, "========== startTor() CALLED (torState=$torState) ==========")
 
         // Guard: Don't start if already starting/running
@@ -2572,10 +2617,14 @@ class TorService : Service() {
                     kotlinx.coroutines.delay(waitMs)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "startTor(): Error reading shutdown timestamp: ${e.message}")
         }
 
+        kotlin.coroutines.coroutineContext.ensureActive()
+        if (isUserDisabled(this)) return
         setState(TorState.STARTING, "user requested")
         bootstrapPercent = 0
         lastBootstrapProgressMs = SystemClock.elapsedRealtime() // Reset watchdog timer
@@ -2618,6 +2667,7 @@ class TorService : Service() {
             startDownloadWatchdog()
 
             // Initialize Tor (async, converts callback to suspend)
+            kotlin.coroutines.coroutineContext.ensureActive()
             val onionAddress = suspendCancellableCoroutine<String?> { continuation ->
                 torManager.initializeAsync { success, address ->
                     if (success && address != null) {
@@ -2647,6 +2697,8 @@ class TorService : Service() {
                 consecutiveBootstrapFailures++
                 scheduleReconnect("init returned null onion")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error starting Tor", e)
             setState(TorState.ERROR, e.message ?: "unknown")
@@ -8994,8 +9046,9 @@ class TorService : Service() {
 
         // Problem states: title shows Secure Disconnected with a tap-to-connect hint.
         if (!isConnectedState) {
-            builder.setContentTitle("Secure Disconnected")
-                   .setContentText("Tap to connect")
+            builder.setContentTitle(getString(R.string.tunnel_off_title))
+                   .setContentText(getString(R.string.tunnel_off_action))
+                   .setContentIntent(SignInNotification.tapIntent(this, connect = true))
                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
         } else {
             // Connected state - show bandwidth stats under the Secure Connected title
@@ -9035,6 +9088,7 @@ class TorService : Service() {
     }
 
     private fun updateNotification(status: String) {
+        if (isUserDisabled(this)) return
         val notification = createNotification(status)
         val notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.notify(NOTIFICATION_ID, notification)
@@ -10026,6 +10080,7 @@ class TorService : Service() {
      * @param reason Human-readable reason for the restart (logged)
      */
     private fun scheduleReconnect(reason: String = "scheduled reconnect") {
+        if (!serviceScope.isActive || isUserDisabled(this)) return
         if (isReconnecting) {
             Log.d(TAG, "Reconnection already scheduled, skipping: $reason")
             return
