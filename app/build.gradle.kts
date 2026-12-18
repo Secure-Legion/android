@@ -96,9 +96,6 @@ android {
             buildConfigField("boolean", "ENABLE_SHADOW_WIRE", "false")
             // Crust/IPFS mailbox — code retained for future use. No live caller today.
             buildConfigField("boolean", "ENABLE_CRUST_IPFS", "true")
-            // Tor VPN (route entire device traffic through Tor). Disabled on
-            // googleplay/googleplaydemo per Play Developer VPN-service policy.
-            buildConfigField("boolean", "ENABLE_VPN", "true")
         }
 
         create("solanadapp") {
@@ -108,7 +105,7 @@ android {
 
             // Flag set is intentionally identical to `googleplay` — this is the
             // audited, beta-stable feature surface. Solana-specific features
-            // (wallet, voice, IPFS, VPN) stay off here until they're audited and
+            // (wallet, voice, IPFS) stay off here until they're audited and
             // ready. Solana dApp Store gets the same restricted experience as
             // Play, just shipped via a different store + signed with its own key.
             buildConfigField("boolean", "ENABLE_TOR", "true")
@@ -123,7 +120,6 @@ android {
             buildConfigField("String", "FLAVOR_NAME", "\"Solana dApp\"")
             buildConfigField("boolean", "ENABLE_SHADOW_WIRE", "false")
             buildConfigField("boolean", "ENABLE_CRUST_IPFS", "false")
-            buildConfigField("boolean", "ENABLE_VPN", "false")
             // Sign with the Solana-only keystore (Solana Mobile policy forbids
             // reusing the Play Store signing key). Works because buildTypes.release
             // intentionally does NOT set a signingConfig — each flavor decides.
@@ -151,7 +147,6 @@ android {
             buildConfigField("String", "HACKATHON_NAME", "\"Starnet\"")
             buildConfigField("boolean", "ENABLE_SHADOW_WIRE", "false")
             buildConfigField("boolean", "ENABLE_CRUST_IPFS", "true")
-            buildConfigField("boolean", "ENABLE_VPN", "true")
         }
 
         create("googleplay") {
@@ -181,10 +176,6 @@ android {
             buildConfigField("boolean", "ENABLE_SHADOW_WIRE", "false")
             // Play build forbids clearnet 3rd-party API calls; Crust/IPFS stays off here.
             buildConfigField("boolean", "ENABLE_CRUST_IPFS", "false")
-            // Play Developer Policy permits VpnService only for apps where VPN is
-            // the core functionality. Secure is a messaging app with optional VPN —
-            // disabled on Play, available in non-Play flavors (master/apk/fdroid).
-            buildConfigField("boolean", "ENABLE_VPN", "false")
         }
 
         create("googleplaydemo") {
@@ -206,7 +197,6 @@ android {
             buildConfigField("String", "FLAVOR_NAME", "\"Google Play Demo\"")
             buildConfigField("boolean", "ENABLE_SHADOW_WIRE", "false")
             buildConfigField("boolean", "ENABLE_CRUST_IPFS", "false")
-            buildConfigField("boolean", "ENABLE_VPN", "false")
         }
 
         create("fdroid") {
@@ -234,7 +224,6 @@ android {
             buildConfigField("String", "FLAVOR_NAME", "\"F-Droid\"")
             buildConfigField("boolean", "ENABLE_SHADOW_WIRE", "false")
             buildConfigField("boolean", "ENABLE_CRUST_IPFS", "false")
-            buildConfigField("boolean", "ENABLE_VPN", "true")
         }
     }
 
@@ -367,11 +356,6 @@ dependencies {
     // Lifecycle for app background/foreground detection
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")
     implementation("androidx.lifecycle:lifecycle-common:2.8.7")
-
-    // Tor: Arti (in-process Rust) — Guardian Project C Tor deps removed
-    // tor-android + jtorctl no longer needed (C Tor daemon replaced by Arti)
-    // IPtProxy kept — required by OnionMasq VPN for pluggable transports
-    implementation("com.netzarchitekten:IPtProxy:5.1.0")
 
     // Voice Calling - Opus codec for audio compression
     // Using native Rust implementation via RustBridge (libopus built from source)

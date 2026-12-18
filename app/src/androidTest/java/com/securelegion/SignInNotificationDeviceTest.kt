@@ -12,6 +12,7 @@ import androidx.test.espresso.action.ViewActions.replaceText
 import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.isSelected
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -155,9 +156,8 @@ class SignInNotificationDeviceTest {
 
     private fun assertConnectingInMessages() {
         onView(withId(R.id.chatListContainer)).check(matches(isDisplayed()))
-        onView(withId(R.id.headerTitle)).check(matches(withText("Chats")))
+        onView(withId(R.id.tabMessages)).check(matches(isSelected()))
         onView(withId(R.id.torStatusText)).check(matches(withText(startsWith("Connecting"))))
-        onView(withText("Connect to Network")).check(doesNotExist())
         onView(withId(R.id.networkToggle)).check(doesNotExist())
     }
 
@@ -229,8 +229,9 @@ class SignInNotificationDeviceTest {
             try {
                 awaitReminder("Secure Disconnected")
                 assertFalse(TorService.isRunning())
+                onView(withId(R.id.torStatusText)).check(matches(withText("Disconnected")))
                 startCooldown()
-                onView(withText("Connect to Network")).perform(click())
+                onView(withId(R.id.torStatusPill)).perform(click())
                 awaitTunnelStart()
                 assertConnectingInMessages()
                 screen.onActivity {
@@ -241,6 +242,7 @@ class SignInNotificationDeviceTest {
                 startCooldown()
                 onView(withId(R.id.torStatusPill)).perform(click())
                 awaitTunnelStart()
+                assertConnectingInMessages()
                 assertEquals(0, monitor.hits)
             } finally {
                 instrumentation.removeMonitor(monitor)

@@ -80,15 +80,10 @@
     public static ** valueOf(java.lang.String);
 }
 
-# OnionMasq/IPtProxy and libsodium/JNA cross native or reflection boundaries.
--keep class org.torproject.onionmasq.** { *; }
--keepclassmembers class org.torproject.onionmasq.** { *; }
--keep class IPtProxy.** { *; }
+# libsodium/JNA cross native or reflection boundaries.
 -keep class com.goterl.lazysodium.** { *; }
 -keep class com.sun.jna.** { *; }
 
--dontwarn org.torproject.**
--dontwarn IPtProxy.**
 -dontwarn com.goterl.lazysodium.**
 -dontwarn com.sun.jna.**
 

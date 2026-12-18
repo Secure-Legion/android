@@ -354,18 +354,9 @@
 -keep class org.torproject.jni.TorService { *; }
 -dontwarn org.torproject.**
 
-# OnionMasq Java bridge/events are consumed by Rust JNI callbacks and Gson reflection.
-# Keep class/member names to prevent runtime breakage in Rust->Java calls and event parsing.
--keep class org.torproject.onionmasq.** { *; }
--keepclassmembers class org.torproject.onionmasq.** { *; }
-
 # Tor control library
 -keep class net.freehaven.tor.control.** { *; }
 -dontwarn net.freehaven.tor.control.**
-
-# IPtProxy (Pluggable Transports) - Go library via JNI
--keep class IPtProxy.** { *; }
--dontwarn IPtProxy.**
 
 # ==================== ZCASH SDK (CRITICAL!) ====================
 

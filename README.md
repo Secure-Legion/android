@@ -59,15 +59,13 @@
 
 5. **Integrated Payments** *(coming soon)* - Send Solana payments directly in conversations via Secure Pay protocol.
 
-6. **Tor VPN Mode** - If turned on, routes all device traffic through Tor, not just Secure.
+6. **Per-Message Forward Secrecy** - Our own forward secrecy design: every message uses a unique ephemeral key derived from a bidirectional ratcheting chain and destroyed immediately after use — not Signal's Double Ratchet, a Secure Legion original.
 
-7. **Per-Message Forward Secrecy** - Our own forward secrecy design: every message uses a unique ephemeral key derived from a bidirectional ratcheting chain and destroyed immediately after use — not Signal's Double Ratchet, a Secure Legion original.
+7. **Voice Calls Over Tor** *(in development)* - End-to-end encrypted voice calling routed exclusively through Tor network.
 
-8. **Voice Calls Over Tor** *(in development)* - End-to-end encrypted voice calling routed exclusively through Tor network.
+8. **Triple Hidden Service Design** - Separate .onion addresses for friend discovery, requests, and messaging provide layered anonymity.
 
-9. **Triple Hidden Service Design** - Separate .onion addresses for friend discovery, requests, and messaging provide layered anonymity.
-
-10. **Biometric Message Delivery** - Recipient must authenticate via fingerprint/face before messages are delivered (Ping-Pong protocol).
+9. **Biometric Message Delivery** - Recipient must authenticate via fingerprint/face before messages are delivered (Ping-Pong protocol).
 
 **Competitive Analysis:**
 
@@ -79,7 +77,6 @@
 | **Offline Messaging** | Full queue system | Requires servers | Requires SNODEs | Limited | No |
 | **Integrated Wallet** | SOL | MobileCoin only | No | No | No |
 | **In-Chat Payments** | Secure Pay (coming soon) | No | No | No | No |
-| **Tor VPN Mode** | System-wide (if turned on) | No | No | No | No |
 | **Voice Calls** | Over Tor (in development) | VoIP | No | No | WebRTC |
 | **Local Key Protection** | Password wrap + Android Keystore | Software only | Software only | Software only | Software only |
 | **Friend Requests** | 3-phase Tor + opaque token | Phone number | Session ID | Bloom filter | QR code |
@@ -158,17 +155,6 @@
 - No DNS queries (Tor handles resolution)
 - Deterministic .onion generation from seed phrase
 
-**Tor VPN Mode (System-Wide, if turned on):**
-- When turned on, routes ALL device traffic through Tor (powered by OnionMasq + Arti)
-- When enabled, protects all apps on your device, not just Secure
-- Off by default — only active while the user has it turned on
-- Supports bridges for censorship circumvention:
-  - obfs4 (obfuscated Tor traffic)
-  - Snowflake (domain fronting)
-  - webtunnel (WebSocket-based)
-- Automatic bridge selection in restrictive networks
-- Battery-optimized Rust implementation (Arti)
-
 ### Payments - Secure Pay *(Coming Soon)*
 
 > Secure Pay is not yet available in the current release. The following describes the planned functionality.
@@ -204,15 +190,13 @@ The original **NLx402 (Nonce Locked x402)** protocol and facilitator were create
 ### Network Architecture
 
 **Tor Integration:**
-- Powered by Guardian Project's tor-android (maintained C implementation)
+- Secure uses Arti, the Tor client embedded in its Rust library, to route messages.
+- Other apps use their own network settings. Links opened in a browser may reveal your IP address to the site.
 - Triple Tor v3 hidden services architecture:
   1. **Friend Discovery .onion** - Public, shareable via QR for contact exchange
   2. **Friend Request .onion** (port 9151) - Receives PIN-encrypted friend requests
   3. **Messaging .onion** (port 9150) - Receives end-to-end encrypted messages
 - Deterministic .onion address generation from seed phrase (BIP39-derived)
-- Control port management via jtorctl
-- Pluggable transports: obfs4, Snowflake, meek, webtunnel
-- Bridge support for censorship circumvention
 
 **Ping-Pong Wake TAP Protocol:**
 ```
@@ -387,7 +371,7 @@ DEVICE A                        DEVICE B
 
 **Rust Core Library:**
 - Cryptographic operations (XChaCha20-Poly1305, Ed25519, X25519, ML-KEM-1024, Argon2id)
-- Tor hidden service management (control port, ephemeral services)
+- Tor onion service management through Arti
 - Ping-Pong protocol implementation
 - Secure Pay payment quote creation and verification
 - Message serialization/deserialization
@@ -553,7 +537,6 @@ secure-legion-android/
 - [x] Message queue persistence and offline support
 - [x] Triple .onion architecture (discovery, requests, messaging)
 - [x] Deterministic hidden service generation from seed phrase
-- [x] Tor VPN mode (OnionMasq system-wide routing with Arti)
 - [x] Per-message forward secrecy with bidirectional key ratcheting
 - [x] Post-quantum cryptography (Hybrid X25519 + ML-KEM-1024)
 
@@ -627,7 +610,6 @@ cargo test --verbose          # Detailed output
 11. **Self-Destruct**: Set timer on message, verify automatic deletion
 12. **Offline Messaging**: Send message while recipient offline, verify queue and delivery
 13. **Background Service**: Kill app, verify Tor service continues and messages queue
-14. **Tor VPN Mode**: Enable system-wide Tor, verify all apps route through Tor
 
 ## Contributing
 
@@ -770,7 +752,7 @@ A: Initial development focused on Android for faster iteration. iOS app is plann
 
 **Q: Does Secure drain battery?**
 
-A: Tor background service uses power, but is optimized for battery efficiency. Typical usage: 5-10% battery per day with moderate messaging. Tor VPN mode uses more power when routing all device traffic.
+A: Tor background service uses power, but is optimized for battery efficiency. Typical usage: 5-10% battery per day with moderate messaging.
 
 **Q: How large is the app?**
 
@@ -874,10 +856,7 @@ The U.S. Government Department of Commerce, Bureau of Industry and Security (BIS
 
 **Networking:**
 - [Tor Project](https://www.torproject.org/) - Anonymous routing network
-- [Guardian Project tor-android](https://guardianproject.info/) - Tor binaries for Android
-- [OnionMasq](https://github.com/guardianproject/onionmasq) - Tor VPN using Arti (Rust Tor implementation)
-- [jtorctl](https://github.com/guardianproject/jtorctl) - Tor control protocol library
-- [IPtProxy](https://github.com/tladesignz/IPtProxy) - Pluggable transports (obfs4, snowflake, webtunnel)
+- [Arti](https://gitlab.torproject.org/tpo/core/arti) - In-process Rust Tor client
 - [Opus Codec](https://opus-codec.org/) - High-quality audio encoding for voice calls
 
 **Blockchain:**

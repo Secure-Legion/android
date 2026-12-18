@@ -34,7 +34,7 @@
         android:id="@+id/warningMessage"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Opening this link without Tor VPN active will expose your real IP address. Only proceed if you trust this link."
+        android:text="This link opens outside Secure. Your browser may reveal your IP address to the site."
         android:textSize="14sp"
         android:textColor="@color/lock_title_gray"
         android:fontFamily="@font/poppins_regular"

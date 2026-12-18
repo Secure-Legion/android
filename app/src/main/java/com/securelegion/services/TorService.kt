@@ -195,7 +195,7 @@ class TorService : Service() {
     private var bandwidthUpdateRunnable: Runnable? = null
     private var listenersReady = false
     private var isAppInForeground = false
-    private val BANDWIDTH_UPDATE_FAST = 5000L // 5 seconds when app open (matches VPN update interval)
+    private val BANDWIDTH_UPDATE_FAST = 5000L // 5 seconds when app open
     private val BANDWIDTH_UPDATE_SLOW = 10000L // 10 seconds when app closed (saves battery)
 
     // ==================== TOR STATE MACHINE ====================
@@ -1423,12 +1423,6 @@ class TorService : Service() {
         }
     }
 
-    // VPN bandwidth (received from TorVpnService)
-    private var vpnBytesReceived = 0L
-    private var vpnBytesSent = 0L
-    private var vpnActive = false
-    private var vpnBroadcastReceiver: android.content.BroadcastReceiver? = null
-
     // ========== ControlPort Event Monitoring (MVP) ==========
 
     // Event ring buffer: last 50 events for debugging
@@ -1662,14 +1656,10 @@ class TorService : Service() {
         const val ACTION_NOTIFICATION_DELETED = "com.securelegion.action.NOTIFICATION_DELETED"
         const val ACTION_ACCEPT_MESSAGE = "com.securelegion.action.ACCEPT_MESSAGE"
         const val ACTION_DECLINE_MESSAGE = "com.securelegion.action.DECLINE_MESSAGE"
-        const val ACTION_VPN_BANDWIDTH_UPDATE = "com.securelegion.action.VPN_BANDWIDTH_UPDATE"
         const val ACTION_RESET_TOR_STATE = "com.securelegion.action.RESET_TOR_STATE"
         const val ACTION_RESTART_LISTENERS = "com.securelegion.action.RESTART_LISTENERS"
         const val EXTRA_PING_ID = "ping_id"
         const val EXTRA_CONNECTION_ID = "connection_id"
-        const val EXTRA_VPN_RX_BYTES = "vpn_rx_bytes"
-        const val EXTRA_VPN_TX_BYTES = "vpn_tx_bytes"
-        const val EXTRA_VPN_ACTIVE = "vpn_active"
         const val EXTRA_SENDER_NAME = "sender_name"
 
         // Track service state
@@ -2264,9 +2254,6 @@ class TorService : Service() {
 
         // Create notification channel
         createNotificationChannel()
-
-        // Register VPN bandwidth broadcast receiver
-        setupVpnBroadcastReceiver()
 
         // Acquire partial wake lock to keep CPU running
         val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -9028,31 +9015,14 @@ class TorService : Service() {
                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
         } else {
             // Connected state - show bandwidth stats under the Secure Connected title
-            if (vpnActive) {
-                // VPN enabled - show combined stats
-                val messagingDown = formatBytes(currentDownloadSpeed)
-                val messagingUp = formatBytes(currentUploadSpeed)
-                val vpnDown = formatBytesTotal(vpnBytesReceived)
-                val vpnUp = formatBytesTotal(vpnBytesSent)
+            val downloadSpeed = formatBytes(currentDownloadSpeed)
+            val uploadSpeed = formatBytes(currentUploadSpeed)
 
-                builder.setContentTitle("Secure Connected")
-                       .setContentText("Messaging: ↓ $messagingDown ↑ $messagingUp\nVPN: ↓ $vpnDown ↑ $vpnUp")
-                       .setStyle(NotificationCompat.BigTextStyle()
-                           .bigText("Messaging: ↓ $messagingDown / ↑ $messagingUp\nVPN: ↓ $vpnDown / ↑ $vpnUp"))
-                       .setPriority(NotificationCompat.PRIORITY_MIN)
-                       .setShowWhen(false)
-                       .setSilent(true)
-            } else {
-                // VPN disabled - show only messaging stats
-                val downloadSpeed = formatBytes(currentDownloadSpeed)
-                val uploadSpeed = formatBytes(currentUploadSpeed)
-
-                builder.setContentTitle("Secure Connected")
-                       .setContentText("↓ $downloadSpeed / ↑ $uploadSpeed")
-                       .setPriority(NotificationCompat.PRIORITY_MIN)
-                       .setShowWhen(false)
-                       .setSilent(true)
-            }
+            builder.setContentTitle("Secure Connected")
+                   .setContentText("↓ $downloadSpeed / ↑ $uploadSpeed")
+                   .setPriority(NotificationCompat.PRIORITY_MIN)
+                   .setShowWhen(false)
+                   .setSilent(true)
         }
 
         // Android 12+ (API 31+): Make notification truly non-dismissible
@@ -9332,18 +9302,6 @@ class TorService : Service() {
             bytes >= 1024 * 1024 -> String.format("%.1f MiB/s", bytes / (1024.0 * 1024.0))
             bytes >= 1024 -> String.format("%.0f KiB/s", bytes / 1024.0)
             else -> "$bytes B/s"
-        }
-    }
-
-    /**
-     * Format total bytes (not speed) into human-readable string
-     * Examples: "1.2 MB", "456 KB", "12 B"
-     */
-    private fun formatBytesTotal(bytes: Long): String {
-        return when {
-            bytes >= 1024 * 1024 -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
-            bytes >= 1024 -> String.format("%.1f KB", bytes / 1024.0)
-            else -> "$bytes B"
         }
     }
 
@@ -9785,32 +9743,6 @@ class TorService : Service() {
         }
     }
 
-    private fun setupVpnBroadcastReceiver() {
-        vpnBroadcastReceiver = object : android.content.BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == ACTION_VPN_BANDWIDTH_UPDATE) {
-                    vpnBytesReceived = intent.getLongExtra(EXTRA_VPN_RX_BYTES, 0L)
-                    vpnBytesSent = intent.getLongExtra(EXTRA_VPN_TX_BYTES, 0L)
-                    vpnActive = intent.getBooleanExtra(EXTRA_VPN_ACTIVE, false)
-
-                    // Update notification with new VPN stats
-                    if (torState == TorState.RUNNING) {
-                        updateNotification("Connected to the Tor Network")
-                    }
-                }
-            }
-        }
-
-        val filter = android.content.IntentFilter(ACTION_VPN_BANDWIDTH_UPDATE)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(vpnBroadcastReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag") // RECEIVER_NOT_EXPORTED not available in API < 31
-            registerReceiver(vpnBroadcastReceiver, filter)
-        }
-        Log.d(TAG, "VPN broadcast receiver registered")
-    }
-
     // ==================== HEALTH CHECK MONITORING ====================
 
     private fun checkTorHealth() {
@@ -10169,13 +10101,6 @@ class TorService : Service() {
 
         // Stop NetworkWatcher
         networkWatcher?.stop()
-
-        // Unregister VPN broadcast receiver
-        try {
-            vpnBroadcastReceiver?.let { unregisterReceiver(it) }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error unregistering VPN broadcast receiver", e)
-        }
 
         // Release wake lock
         wakeLock?.let {

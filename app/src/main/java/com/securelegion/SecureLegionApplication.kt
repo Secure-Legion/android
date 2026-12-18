@@ -43,8 +43,6 @@ class SecureLegionApplication : Application() {
 
         // Track current foreground activity
         private var currentActivity: Activity? = null
-
-        // IPtProxy removed — Arti handles Tor in-process
     }
 
     override fun onCreate() {

@@ -1,8 +1,6 @@
 package com.securelegion
 
-import android.app.Activity
 import android.content.Intent
-import android.net.VpnService
 import android.os.Bundle
 import android.util.Log
 import android.view.View
@@ -16,38 +14,17 @@ import androidx.core.view.descendants
 import androidx.core.widget.doAfterTextChanged
 import android.widget.RadioButton
 import android.widget.TextView
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.widget.SwitchCompat
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.securelegion.crypto.KeyManager
-import com.securelegion.services.TorVpnService
 import com.securelegion.utils.BiometricAuthHelper
-import com.securelegion.utils.GlassDialog
 import com.securelegion.utils.ThemedToast
 
 class SettingsActivity : BaseActivity() {
 
     private lateinit var biometricHelper: BiometricAuthHelper
-    private lateinit var torModeSwitch: SwitchCompat
-
-    // VPN permission launcher
-    private val vpnPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            // Permission granted, start VPN service
-            startTorVpnService()
-        } else {
-            // Permission denied, revert the switch without firing the listener
-            // (we never started the VPN, so stopTorVpnService would be a no-op anyway)
-            suppressTorModeListener = true
-            torModeSwitch.isChecked = false
-            suppressTorModeListener = false
-            ThemedToast.show(this, "VPN permission denied")
-        }
-    }
 
     private var palette: String? = null
 
@@ -78,7 +55,6 @@ class SettingsActivity : BaseActivity() {
 
         setupBottomNavigation()
         setupClickListeners()
-        setupTorModeToggle()
         // Capture availability only after the flavor and device checks have run.
         val available = rows.children.filterIsInstance<LinearLayout>().filter { it.visibility == View.VISIBLE }.toList()
         for (row in available) with(design) {
@@ -348,109 +324,6 @@ class SettingsActivity : BaseActivity() {
 
     private fun setupBottomNavigation() {
         BottomNavigationHelper.setupBottomNavigation(this)
-    }
-
-    // Suppresses the toggle listener while we programmatically revert the switch
-    // after a cancelled confirmation — otherwise revertering OFF would trigger
-    // stopTorVpnService() on a VPN that was never started.
-    private var suppressTorModeListener = false
-
-    private fun setupTorModeToggle() {
-        // Flavor-gate: on googleplay/googleplaydemo the VpnService is stripped
-        // from the merged manifest (Play policy limits VpnService to apps where
-        // VPN is core functionality), so the toggle must be hidden too — tapping
-        // it would start a service that isn't declared and crash at runtime.
-        if (!BuildConfig.ENABLE_VPN) {
-            findViewById<View>(R.id.torModeItem)?.visibility = View.GONE
-            return
-        }
-
-        torModeSwitch = findViewById(R.id.torModeSwitch)
-
-        // Load current state
-        val isTorModeEnabled = TorVpnService.isRunning()
-        torModeSwitch.isChecked = isTorModeEnabled
-
-        // Handle toggle
-        torModeSwitch.setOnCheckedChangeListener { _, isChecked ->
-            if (suppressTorModeListener) return@setOnCheckedChangeListener
-            if (isChecked) {
-                // Confirm intent before triggering Android's own mandatory VPN consent dialog.
-                // Android's prompt ("App will monitor network traffic") is generic and scary;
-                // our pre-warn explains what the switch actually does.
-                confirmEnableTorVpn()
-            } else {
-                stopTorVpnService()
-            }
-        }
-    }
-
-    private fun confirmEnableTorVpn() {
-        val dialog = GlassDialog.builder(this)
-            .setTitle("Enable Tor VPN?")
-            .setMessage("This is a system-wide VPN. Every app on your phone — browser, email, games, everything — will route through the Tor network while it's on. Other apps will be noticeably slower and some may fail to connect.\n\nAndroid will ask you to approve a VPN connection on the next screen. You can turn this off any time from Settings.")
-            .setPositiveButton("Continue") { _, _ ->
-                requestVpnPermission()
-            }
-            .setNegativeButton("Cancel") { _, _ ->
-                suppressTorModeListener = true
-                torModeSwitch.isChecked = false
-                suppressTorModeListener = false
-            }
-            .setOnCancelListener {
-                suppressTorModeListener = true
-                torModeSwitch.isChecked = false
-                suppressTorModeListener = false
-            }
-            .create()
-        GlassDialog.show(dialog)
-    }
-
-    private fun requestVpnPermission() {
-        // Check if VPN permission is already granted
-        val prepareIntent = VpnService.prepare(this)
-        if (prepareIntent == null) {
-            // Permission already granted, start VPN immediately
-            startTorVpnService()
-        } else {
-            // Need to request permission
-            vpnPermissionLauncher.launch(prepareIntent)
-        }
-    }
-
-    private fun startTorVpnService() {
-        try {
-            Log.i("SettingsActivity", "Starting Tor VPN service...")
-            val intent = Intent(this, TorVpnService::class.java).apply {
-                action = TorVpnService.ACTION_START_VPN
-            }
-            startService(intent)
-            ThemedToast.show(this, "Tor Mode enabled - All traffic routed through Tor")
-        } catch (e: Exception) {
-            Log.e("SettingsActivity", "Failed to start Tor VPN", e)
-            ThemedToast.show(this, "Failed to start Tor Mode: ${e.message}")
-            suppressTorModeListener = true
-            torModeSwitch.isChecked = false
-            suppressTorModeListener = false
-        }
-    }
-
-    private fun stopTorVpnService() {
-        try {
-            Log.i("SettingsActivity", "Stopping Tor VPN service...")
-            // Send stop action so stopVpn() runs cleanup (OnionMasq.stop, etc.)
-            val intent = Intent(this, TorVpnService::class.java).apply {
-                action = TorVpnService.ACTION_STOP_VPN
-            }
-            startService(intent)
-            // Also call stopService() to ensure the service is destroyed
-            // onDestroy() has safety-net cleanup in case the stop action didn't complete
-            stopService(Intent(this, TorVpnService::class.java))
-            ThemedToast.show(this, "Tor Mode disabled")
-        } catch (e: Exception) {
-            Log.e("SettingsActivity", "Failed to stop Tor VPN", e)
-            ThemedToast.show(this, "Failed to stop Tor Mode: ${e.message}")
-        }
     }
 
     private fun showAppearanceSheet() {
