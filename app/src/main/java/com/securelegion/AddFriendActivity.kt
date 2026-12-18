@@ -715,6 +715,10 @@ class AddFriendActivity : BaseActivity() {
                     )
                     requestStatus.compoundDrawablePadding = 6
                 }
+                friendRequest.status == com.securelegion.models.PendingFriendRequest.STATUS_SETUP_FAILED -> {
+                    requestStatus.text = "Setup failed"
+                    requestStatus.setTextColor(getColor(android.R.color.holo_orange_light))
+                }
                 friendRequest.status == com.securelegion.models.PendingFriendRequest.STATUS_INVALID_PIN -> {
                     requestStatus.text = "Invalid PIN"
                     requestStatus.setTextColor(getColor(android.R.color.holo_red_light))
@@ -737,6 +741,11 @@ class AddFriendActivity : BaseActivity() {
             if (friendRequest.status == com.securelegion.models.PendingFriendRequest.STATUS_SENDING) {
                 requestStatus.setOnClickListener(null)
                 requestStatus.isClickable = false
+            } else if (friendRequest.status == com.securelegion.models.PendingFriendRequest.STATUS_SETUP_FAILED) {
+                requestStatus.setOnClickListener {
+                    ThemedToast.show(this@AddFriendActivity,
+                        "Secure setup incomplete. Verify account keys and request a fresh invite.")
+                }
             } else if (friendRequest.status == com.securelegion.models.PendingFriendRequest.STATUS_INVALID_PIN) {
                 requestStatus.setOnClickListener {
                     val invalidPinDialog = GlassDialog.builder(this@AddFriendActivity)
@@ -1096,152 +1105,7 @@ class AddFriendActivity : BaseActivity() {
                     throw SecurityException("Pending request onion does not match authenticated sender card")
                 }
 
-                val senderX25519PublicKey = senderCard.x25519PublicKey
-                require(senderX25519PublicKey.size == 32) { "Sender X25519 public key is invalid" }
-                val senderX25519PublicKeyBase64 =
-                    Base64.encodeToString(senderX25519PublicKey, Base64.NO_WRAP)
-                val senderKyberPublicKey = senderCard.kyberPublicKey.takeIf { key ->
-                    key.isNotEmpty() && key.any { it != 0.toByte() }
-                }
-
-                Log.i(TAG, "Authenticated Phase 1 card loaded for sender: $senderUsername")
-
-                // Build YOUR full contact card
-                val keyManager = KeyManager.getInstance(this@AddFriendActivity)
-                val ownContactCard = ContactCard(
-                    displayName = keyManager.getUsername() ?: throw Exception("Username not set"),
-                    solanaPublicKey = keyManager.getSolanaPublicKey(),
-                    x25519PublicKey = keyManager.getEncryptionPublicKey(),
-                    kyberPublicKey = keyManager.getKyberPublicKey(),
-                    solanaAddress = keyManager.getSolanaAddress(),
-                    friendRequestOnion = keyManager.getFriendRequestOnion() ?: throw Exception("Friend request .onion not set"),
-                    messagingOnion = keyManager.getMessagingOnion() ?: throw Exception("Messaging .onion not set"),
-                    voiceOnion = keyManager.getVoiceOnion().takeUnless { it.isNullOrBlank() } ?: "",
-                    contactPin = keyManager.getContactPin() ?: throw Exception("Contact PIN not set"),
-                    inviteToken = keyManager.getInviteToken() ?: keyManager.generateAndStoreInviteToken(),
-                    ipfsCid = keyManager.deriveContactListCID(), // v5: Send contact LIST CID for backup mesh
-                    timestamp = System.currentTimeMillis() / 1000
-                )
-
-                Log.d(TAG, "Built own contact card for Phase 2")
-
-                // Generate Kyber ciphertext for quantum-resistant key chain initialization
-                var hybridSharedSecret: ByteArray? = null
-                val kyberCiphertextBase64 = withContext(Dispatchers.IO) {
-                    if (senderKyberPublicKey != null && senderKyberPublicKey.any { it != 0.toByte() }) {
-                        // Perform hybrid encapsulation using sender's keys
-                        Log.d(TAG, "Generating hybrid Kyber ciphertext for quantum resistance")
-                        val encapResult = RustBridge.hybridEncapsulate(
-                            senderX25519PublicKey,
-                            senderKyberPublicKey
-                        )
-                        // Result: [combined_secret:64][x25519_ephemeral:32][kyber_ciphertext:1568]
-                        // Extract shared secret (first 64 bytes) - WE NEED TO SAVE THIS for key chain init!
-                        hybridSharedSecret = encapResult.copyOfRange(0, 64)
-                        // Extract ciphertext (remaining bytes) - send to Device A
-                        val ciphertext = encapResult.copyOfRange(64, encapResult.size)
-                        Base64.encodeToString(ciphertext, Base64.NO_WRAP)
-                    } else {
-                        Log.w(TAG, "Sender has no Kyber key - using legacy X25519-only mode")
-                        null
-                    }
-                }
-
-                // Build Phase 2 payload with contact card + Kyber ciphertext
-                val phase2UnsignedJson = org.json.JSONObject().apply {
-                    val card = org.json.JSONObject(ownContactCard.toJson())
-                    incomingRequest.encryptedReplyContext?.let { encrypted ->
-                        val binding = org.json.JSONObject(keyManager.decryptMessageContent(encrypted))
-                        put("recipient_invite_token", binding.getString("recipient_invite_token"))
-                        put("request_nonce", binding.getString("request_nonce"))
-                        card.put("schema_version", 5)
-                    }
-                    put("contact_card", card)
-                    if (kyberCiphertextBase64 != null) {
-                        put("kyber_ciphertext", kyberCiphertextBase64)
-                    }
-                    put("phase", 2)
-                }.toString()
-
-                // Sign Phase 2 with our Ed25519 key (defense-in-depth)
-                val ownSigningKey = keyManager.getSigningKeyBytes()
-                val ownSigningPublicKey = keyManager.getSigningPublicKey()
-                val phase2Signature = RustBridge.signData(
-                    phase2UnsignedJson.toByteArray(Charsets.UTF_8),
-                    ownSigningKey
-                )
-
-                // Add signature and exact signed bytes to payload
-                val phase2Payload = org.json.JSONObject(phase2UnsignedJson).apply {
-                    put("ed25519_public_key", Base64.encodeToString(ownSigningPublicKey, Base64.NO_WRAP))
-                    put("signature", Base64.encodeToString(phase2Signature, Base64.NO_WRAP))
-                    put("signed_payload", Base64.encodeToString(phase2UnsignedJson.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
-                }.toString()
-
-                Log.d(TAG, "Phase 2 payload signed with Ed25519")
-
-                // Encrypt Phase 2 payload with sender's X25519 public key
-                val encryptedPhase2 = withContext(Dispatchers.IO) {
-                    RustBridge.encryptMessage(
-                        plaintext = phase2Payload,
-                        recipientX25519PublicKey = senderX25519PublicKey
-                    )
-                }
-
-                Log.d(TAG, "Encrypted Phase 2 payload: ${encryptedPhase2.size} bytes (quantum=${kyberCiphertextBase64 != null})")
-
-                // Build partial contact JSON with shared secret for later key chain init
-                val partialContactJson = org.json.JSONObject().apply {
-                    put("username", senderUsername)
-                    put("friend_request_onion", senderFriendRequestOnion)
-                    put("x25519_public_key", senderX25519PublicKeyBase64)
-                    if (senderKyberPublicKey != null) {
-                        put("kyber_public_key", Base64.encodeToString(senderKyberPublicKey, Base64.NO_WRAP))
-                    }
-                    if (hybridSharedSecret != null) {
-                        put("hybrid_shared_secret", Base64.encodeToString(hybridSharedSecret, Base64.NO_WRAP))
-                    }
-                }.toString()
-
-                // Save as "sending" immediately — background worker will update to pending/failed
-                val requestId = java.util.UUID.randomUUID().toString()
-                val pendingContact = com.securelegion.models.PendingFriendRequest(
-                    displayName = senderUsername,
-                    ipfsCid = senderFriendRequestOnion,
-                    direction = com.securelegion.models.PendingFriendRequest.DIRECTION_OUTGOING,
-                    status = com.securelegion.models.PendingFriendRequest.STATUS_SENDING,
-                    timestamp = System.currentTimeMillis(),
-                    contactCardJson = partialContactJson,
-                    id = requestId
-                )
-                val retryDbId = persistPhase2RetryRecord(
-                    uiRequestId = requestId,
-                    recipientOnion = senderFriendRequestOnion,
-                    encryptedPhase2 = encryptedPhase2,
-                    partialContactJson = partialContactJson
-                )
-
-                try {
-                    // One protocol-critical commit: add the durable outgoing snapshot and remove
-                    // only the exact incoming UUID. All unrelated requests are preserved.
-                    replaceIncomingWithOutgoingExact(incomingRequestId, pendingContact)
-                } catch (e: Exception) {
-                    // Room was written first so a failed preferences commit never consumes the
-                    // incoming request. Roll back the new outbox row before allowing another tap.
-                    try {
-                        rollbackRetryRecord(requestId, retryDbId)
-                    } catch (rollbackError: Exception) {
-                        e.addSuppressed(rollbackError)
-                    }
-                    throw e
-                }
-
-                // Start the direct attempt only after both durable stores are committed. The Room
-                // row is already retryable/due if the process dies before this call can update it.
-                com.securelegion.services.TorService.acceptFriendRequestInBackground(
-                    requestId, senderFriendRequestOnion, encryptedPhase2, applicationContext
-                )
-
+                com.securelegion.services.HybridFriendAcceptance.accept(applicationContext, incomingRequest, senderCard)
                 // Immediate feedback — no blocking overlay
                 ThemedToast.show(this@AddFriendActivity, "Accepting friend request from $senderUsername...")
 
@@ -1271,14 +1135,9 @@ class AddFriendActivity : BaseActivity() {
                 )
 
             } catch (e: Exception) {
-                Log.e(TAG, "Phase 2 acceptance failed", e)
-                val errorMsg = when {
-                    e.message?.contains("invalid PIN", ignoreCase = true) == true ||
-                    e.message?.contains("decryption failed", ignoreCase = true) == true ->
-                        "Invalid PIN. Please check and try again."
-                    else ->
-                        "Failed to accept: ${e.message}"
-                }
+                Log.w(TAG, "Secure acceptance deferred")
+                val errorMsg = (e as? com.securelegion.crypto.SetupFailure)?.message
+                    ?: "Secure setup incomplete. Try again."
                 ThemedToast.show(this@AddFriendActivity, errorMsg)
             } finally {
                 acceptanceRequestId?.let(acceptingIncomingRequestIds::remove)
@@ -1550,68 +1409,6 @@ class AddFriendActivity : BaseActivity() {
     // Use NEW Phase 1/2/2b flow (acceptPhase2FriendRequest sends full contact card) instead
 
     /**
-     * Protocol-critical SharedPreferences transition for Phase 2 acceptance.
-     *
-     * The Room outbox row is committed before this is called. This single commit then adds the
-     * outgoing correlation snapshot and removes only the accepted incoming UUID, so another
-     * request from the same onion cannot be consumed accidentally.
-     */
-    private fun replaceIncomingWithOutgoingExact(
-        incomingRequestId: String,
-        outgoingRequest: com.securelegion.models.PendingFriendRequest
-    ) {
-        require(incomingRequestId.isNotBlank()) { "Incoming request ID is blank" }
-        require(outgoingRequest.id.isNotBlank()) { "Outgoing request ID is blank" }
-
-        synchronized(com.securelegion.services.TorService.pendingRequestPrefsLock) {
-            val prefs = getSharedPreferences("friend_requests", Context.MODE_PRIVATE)
-            val pendingRequests = prefs
-                .getStringSet("pending_requests_v2", emptySet())
-                ?.toSet()
-                ?: emptySet()
-            val updatedRequests = mutableSetOf<String>()
-            var foundExactIncoming = false
-
-            pendingRequests.forEach { requestJson ->
-                val request = try {
-                    com.securelegion.models.PendingFriendRequest.fromJson(requestJson)
-                } catch (_: Exception) {
-                    null
-                }
-
-                if (request != null &&
-                    request.id == incomingRequestId &&
-                    request.direction == com.securelegion.models.PendingFriendRequest.DIRECTION_INCOMING
-                ) {
-                    foundExactIncoming = true
-                } else {
-                    // Preserve every other entry, including requests sharing the same onion.
-                    updatedRequests.add(requestJson)
-                }
-            }
-
-            check(foundExactIncoming) {
-                "Incoming friend request changed before acceptance could be committed"
-            }
-            updatedRequests.add(outgoingRequest.toJson())
-            check(
-                prefs.edit()
-                    .putStringSet("pending_requests_v2", updatedRequests)
-                    .commit()
-            ) { "Failed to commit accepted friend-request state" }
-        }
-
-        Log.d(
-            TAG,
-            "Committed exact Phase 2 transition " +
-                "(incoming=$incomingRequestId, outgoing=${outgoingRequest.id})"
-        )
-        sendBroadcast(
-            Intent("com.securelegion.FRIEND_REQUEST_STATUS_CHANGED").setPackage(packageName)
-        )
-    }
-
-    /**
      * Save pending friend request to SharedPreferences
      */
     private fun savePendingFriendRequest(request: com.securelegion.models.PendingFriendRequest) {
@@ -1727,46 +1524,6 @@ class AddFriendActivity : BaseActivity() {
                 dbId
         } catch (e: Exception) {
             Log.e(TAG, "Failed to persist Phase 1 retry record", e)
-            throw e
-        }
-    }
-
-    private suspend fun persistPhase2RetryRecord(
-        uiRequestId: String,
-        recipientOnion: String,
-        encryptedPhase2: ByteArray,
-        partialContactJson: String
-    ): Long = withContext(Dispatchers.IO) {
-        try {
-                val keyManager = KeyManager.getInstance(this@AddFriendActivity)
-                val dbPassphrase = keyManager.getDatabasePassphrase()
-                val database = SecureLegionDatabase.getInstance(this@AddFriendActivity, dbPassphrase)
-                val now = System.currentTimeMillis()
-
-                val entity = PendingFriendRequestEntity(
-                    recipientOnion = recipientOnion,
-                    phase = PendingFriendRequestEntity.PHASE_2_SENT,
-                    direction = PendingFriendRequestEntity.DIRECTION_OUTGOING,
-                    // The direct attempt is an optimization; Room is authoritative from insert.
-                    needsRetry = true,
-                    nextRetryAt = now,
-                    phase2PayloadBase64 = Base64.encodeToString(encryptedPhase2, Base64.NO_WRAP),
-                    contactCardJson = partialContactJson,
-                    leaseToken = null,
-                    leaseExpiresAt = 0L
-                )
-                val dbId = database.pendingFriendRequestDao().insertRequest(entity)
-                check(dbId > 0L) { "Room returned an invalid Phase 2 outbox ID" }
-                try {
-                    rememberRetryDbId(uiRequestId, dbId)
-                } catch (e: Exception) {
-                    database.pendingFriendRequestDao().deleteById(dbId)
-                    throw e
-                }
-                Log.d(TAG, "Persisted Phase 2 retry record (ui=$uiRequestId, db=$dbId)")
-                dbId
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to persist Phase 2 retry record", e)
             throw e
         }
     }

@@ -1,20 +1,12 @@
 package com.securelegion
 
 import android.content.Intent
-import android.graphics.Color
-import android.os.Build
 import android.os.Bundle
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.TextPaint
-import android.text.method.LinkMovementMethod
-import android.text.style.ClickableSpan
+import com.securelegion.design.welcomeSequence
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
-import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 
 /**
  * Welcome screen for new users (no wallet exists)
@@ -37,7 +29,7 @@ class WelcomeActivity : AppCompatActivity() {
         setContentView(R.layout.activity_welcome)
 
         setupClickListeners()
-        setupImportText()
+        welcomeSequence()
     }
 
     private fun setupClickListeners() {
@@ -49,42 +41,14 @@ class WelcomeActivity : AppCompatActivity() {
         findViewById<View>(R.id.linkExistingDeviceButton).setOnClickListener {
             startActivity(Intent(this, LinkDeviceActivity::class.java))
         }
-    }
-
-    private fun setupImportText() {
-        val importTextView = findViewById<TextView>(R.id.importText)
-        val fullText = "Transferring to a new device? Import"
-        val spannableString = SpannableString(fullText)
-
-        // Find the "Import" part and make it clickable
-        val importStartIndex = fullText.indexOf("Import")
-        if (importStartIndex != -1) {
-            val clickableSpan = object : ClickableSpan() {
-                override fun onClick(widget: View) {
-                    Log.d("WelcomeActivity", "User selected 'Import'")
-                    val intent = Intent(this@WelcomeActivity, RestoreAccountActivity::class.java)
-                    startActivity(intent)
-                }
-
-                override fun updateDrawState(ds: TextPaint) {
-                    super.updateDrawState(ds)
-                    ds.color = ContextCompat.getColor(this@WelcomeActivity, R.color.text_primary)
-                    ds.isUnderlineText = false
-                }
-            }
-
-            spannableString.setSpan(
-                clickableSpan,
-                importStartIndex,
-                fullText.length,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
+        findViewById<View>(R.id.welcomeTerms).setOnClickListener {
+            startActivity(Intent(this, TermsOfServiceActivity::class.java))
         }
-
-        // Set the color for the first part
-        importTextView.text = spannableString
-        importTextView.setTextColor(ContextCompat.getColor(this, R.color.text_muted))
-        importTextView.movementMethod = LinkMovementMethod.getInstance()
-        importTextView.highlightColor = Color.TRANSPARENT // Remove highlight on click
+        findViewById<View>(R.id.welcomePrivacy).setOnClickListener {
+            startActivity(Intent(this, PrivacyPolicyActivity::class.java))
+        }
+        findViewById<View>(R.id.importText).setOnClickListener {
+            startActivity(Intent(this, RestoreAccountActivity::class.java))
+        }
     }
 }

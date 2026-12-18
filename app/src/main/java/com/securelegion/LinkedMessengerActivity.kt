@@ -20,7 +20,11 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.securelegion.views.EncryptionBadge
+import com.securelegion.views.dp
 import androidx.sqlite.db.SimpleSQLiteQuery
 import com.securelegion.crypto.KeyManager
 import com.securelegion.crypto.LinkedProfileContentCrypto
@@ -55,6 +59,9 @@ class LinkedMessengerActivity : AppCompatActivity() {
     @Volatile private var historyServer: NearbyHistoryServer? = null
     private var historyDialog: AlertDialog? = null
     private lateinit var heading: TextView
+    private lateinit var badge: EncryptionBadge
+    private var selection = 0L
+    private val profileEpoch = SecureLegionDatabase.accountChanges.value
     private lateinit var status: TextView
     private lateinit var list: LinearLayout
     private lateinit var input: EditText
@@ -113,7 +120,15 @@ class LinkedMessengerActivity : AppCompatActivity() {
             textSize = 23f
             setTextColor(Color.WHITE)
         }
-        conversation.addView(heading)
+        badge = EncryptionBadge(this).apply {
+            id = R.id.encryptionBadge
+            visibility = android.view.View.GONE
+        }
+        conversation.addView(LinearLayout(this).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(badge, context.dp(48), context.dp(48))
+        })
         status = TextView(this).apply {
             text = "Connecting device sync…"
             textSize = 14f
@@ -166,14 +181,11 @@ class LinkedMessengerActivity : AppCompatActivity() {
         selectedId = intent.getStringExtra(EXTRA_ACCOUNT)
         if (intent.getBooleanExtra("FOCUS_INPUT", false)) input.requestFocus()
         lifecycleScope.launch {
-            while (isActive) {
-                val snapshot = withContext(Dispatchers.IO) {
-                    runCatching { loadSnapshot() }.getOrElse {
-                        Snapshot(emptyList(), emptyList(), it.message ?: "Sync unavailable")
-                    }
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (isActive) {
+                    refreshSelection()
+                    delay(1_500)
                 }
-                render(snapshot)
-                delay(1_500)
             }
         }
     }
@@ -184,7 +196,22 @@ class LinkedMessengerActivity : AppCompatActivity() {
     private data class Snapshot(val contacts: List<ContactRow>,
                                 val messages: List<MessageRow>, val issue: String? = null)
 
-    private fun loadSnapshot(): Snapshot {
+    private suspend fun refreshSelection() {
+        val generation = selection
+        val peer = selectedId
+        fun current() = generation == selection && SessionManager.isUnlocked(this) &&
+            profileEpoch == SecureLegionDatabase.accountChanges.value &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        if (!current()) return
+        val snapshot = withContext(Dispatchers.IO) {
+            try { loadSnapshot(peer) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { Snapshot(emptyList(), emptyList(), "Sync unavailable") }
+        }
+        if (current()) render(snapshot)
+    }
+
+    private fun loadSnapshot(selected: String?): Snapshot {
         val credentials = LinkedProfileCredentialStore(this)
         val key = credentials.activeDatabaseKey() ?: error("Linked profile is locked")
         val database = try { SecureLegionDatabase.getInstance(this, key) }
@@ -203,7 +230,6 @@ class LinkedMessengerActivity : AppCompatActivity() {
                         cursor.getString(1)))
                 }
             }
-            val selected = selectedId
             if (selected != null && visibleAccount == selected && SessionManager.isUnlocked(this)) {
                 db.beginTransaction()
                 try {
@@ -304,8 +330,7 @@ class LinkedMessengerActivity : AppCompatActivity() {
             if (result.isSuccess) {
                 input.text.clear()
                 lastRender = ""
-                withContext(Dispatchers.IO) { runCatching { loadSnapshot() }.getOrNull() }
-                    ?.let(::render)
+                refreshSelection()
             } else status.text = result.exceptionOrNull()?.message ?: "Could not send"
             send.isEnabled = selectedId != null
         }
@@ -371,8 +396,7 @@ class LinkedMessengerActivity : AppCompatActivity() {
             } }
             if (result.isSuccess) {
                 lastRender = ""
-                withContext(Dispatchers.IO) { runCatching { loadSnapshot() }.getOrNull() }
-                    ?.let(::render)
+                refreshSelection()
             } else status.text = result.exceptionOrNull()?.message ?: "Could not attach media"
             send.isEnabled = selectedId != null
             image.isEnabled = send.isEnabled
@@ -540,8 +564,14 @@ class LinkedMessengerActivity : AppCompatActivity() {
     }
 
     private fun selectChat(account: String?) {
+        selection++
+        if (selectedId != account) {
+            list.removeAllViews()
+            heading.text = "Linked messages"
+        }
         selectedId = account
         visibleAccount = account
+        badge.bindLinked(this, account.takeIf { profileEpoch == SecureLegionDatabase.accountChanges.value })
         lastRender = ""
         if (account != null) {
             val manager = getSystemService(android.app.NotificationManager::class.java)
@@ -553,10 +583,12 @@ class LinkedMessengerActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        selectChat(selectedId)
+        if (::badge.isInitialized) selectChat(selectedId)
     }
 
     override fun onPause() {
+        selection++
+        if (::badge.isInitialized) badge.bindLinked(this, null)
         visibleAccount = null
         super.onPause()
     }

@@ -3,11 +3,15 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="horizontal"
+    android:layout_marginVertical="8dp"
+    android:paddingHorizontal="18dp"
+    android:orientation="vertical"
     android:gravity="center_vertical"
     android:paddingTop="10dp"
     android:paddingBottom="10dp">
 
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginVertical="8dp" android:gravity="center_vertical">
     <com.securelegion.views.AvatarView
         android:id="@+id/requestAvatar"
         android:layout_width="48dp"
@@ -44,30 +48,14 @@
 
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/acceptButton"
-        android:layout_width="wrap_content"
-        android:layout_height="32dp"
-        android:text="Accept"
-        android:textSize="13sp"
-        android:textColor="#FFFFFF"
-        android:fontFamily="@font/poppins_medium"
-        android:background="@drawable/tab_pill_active_bg"
-        android:gravity="center"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:layout_marginEnd="10dp"
-        android:clickable="true"
-        android:focusable="true" />
-
-    <ImageView
-        android:id="@+id/declineButton"
-        android:layout_width="24dp"
-        android:layout_height="24dp"
-        android:src="@drawable/ic_close_x"
-        app:tint="?attr/colorOnSurface"
-        android:contentDescription="Decline"
-        android:clickable="true"
-        android:focusable="true" />
-
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginVertical="8dp">
+        <TextView android:id="@+id/declineButton" android:layout_width="0dp"
+            android:layout_weight="1" android:layout_height="48dp" android:text="Decline"
+            android:gravity="center" android:textColor="@color/text_primary" android:focusable="true" />
+        <TextView android:id="@+id/acceptButton" android:layout_width="0dp"
+            android:layout_weight="1" android:layout_height="48dp" android:text="Accept"
+            android:gravity="center" android:textColor="#111111" android:layout_marginStart="10dp" android:focusable="true" />
+    </LinearLayout>
 </LinearLayout>

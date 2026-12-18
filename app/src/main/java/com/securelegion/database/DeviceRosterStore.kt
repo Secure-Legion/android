@@ -140,12 +140,14 @@ class DeviceRosterStore(private val database: SecureLegionDatabase) {
     ): AcceptedRoster {
         val db = database.openHelper.writableDatabase
         db.beginTransaction()
-        try {
+        val accepted = try {
             val result = acceptSignedRosterInTransaction(db, signedRoster,
                 pinnedAccount, localDeviceId, nowMs, pendingGrant)
             db.setTransactionSuccessful()
-            return result
+            result
         } finally { db.endTransaction() }
+        DeviceChatPqeEvidence.changed()
+        return accepted
     }
 
     /** Verify and replace a pinned roster in the caller's contact import transaction. */

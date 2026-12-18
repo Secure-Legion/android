@@ -1,5 +1,6 @@
 package com.securelegion.services
 
+import com.securelegion.privacy.Discreet
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -55,11 +56,11 @@ class VoiceTorService : Service() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 NOTIFICATION_ID,
-                notification,
+                Discreet.foreground(this@VoiceTorService,notification),
                 android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             )
         } else {
-            startForeground(NOTIFICATION_ID, notification)
+            startForeground(NOTIFICATION_ID, Discreet.foreground(this@VoiceTorService,notification))
         }
 
         when (intent?.action) {
@@ -220,7 +221,7 @@ class VoiceTorService : Service() {
     private fun updateNotification(message: String) {
         val notification = createNotification(message)
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        notificationManager.notify(NOTIFICATION_ID, notification)
+        notificationManager.notify(NOTIFICATION_ID, Discreet.foreground(this@VoiceTorService, notification))
     }
 
     private fun stopVoiceTor() {

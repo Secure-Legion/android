@@ -14,48 +14,16 @@ class FriendRequestAdapter(
     private val onCancelSent: (PendingFriendRequest) -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
-    companion object {
-        private const val VIEW_TYPE_SECTION = 0
-        private const val VIEW_TYPE_RECEIVED = 1
-        private const val VIEW_TYPE_SENT = 2
-    }
-
-    private sealed class ListItem {
-        data class Section(val title: String) : ListItem()
-        data class ReceivedRequest(val request: PendingFriendRequest) : ListItem()
-        data class SentRequest(val request: PendingFriendRequest) : ListItem()
-    }
-
-    private var listItems = mutableListOf<ListItem>()
+    private val items = mutableListOf<PendingFriendRequest>()
 
     fun updateRequests(requests: List<PendingFriendRequest>) {
-        listItems.clear()
-
-        val received = requests.filter { it.direction == PendingFriendRequest.DIRECTION_INCOMING && it.status == PendingFriendRequest.STATUS_PENDING }
-        val sent = requests.filter { it.direction == PendingFriendRequest.DIRECTION_OUTGOING }
-
-        if (received.isNotEmpty()) {
-            listItems.add(ListItem.Section("RECEIVED REQUESTS"))
-            received.forEach { listItems.add(ListItem.ReceivedRequest(it)) }
-        }
-
-        if (sent.isNotEmpty()) {
-            listItems.add(ListItem.Section("SENT REQUESTS"))
-            sent.forEach { listItems.add(ListItem.SentRequest(it)) }
-        }
-
+        items.clear()
+        items.addAll(requests)
         notifyDataSetChanged()
     }
 
-    override fun getItemViewType(position: Int) = when (listItems[position]) {
-        is ListItem.Section -> VIEW_TYPE_SECTION
-        is ListItem.ReceivedRequest -> VIEW_TYPE_RECEIVED
-        is ListItem.SentRequest -> VIEW_TYPE_SENT
-    }
-
-    class SectionViewHolder(view: View) : RecyclerView.ViewHolder(view) {
-        val title: TextView = view.findViewById(R.id.sectionTitle)
-    }
+    override fun getItemViewType(position: Int) =
+        if (items[position].direction == PendingFriendRequest.DIRECTION_INCOMING) 0 else 1
 
     class ReceivedViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val displayName: TextView = view.findViewById(R.id.requestDisplayName)
@@ -74,40 +42,38 @@ class FriendRequestAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inflater = LayoutInflater.from(parent.context)
-        return when (viewType) {
-            VIEW_TYPE_SECTION -> SectionViewHolder(inflater.inflate(R.layout.item_request_section_header, parent, false))
-            VIEW_TYPE_RECEIVED -> ReceivedViewHolder(inflater.inflate(R.layout.item_received_request, parent, false))
-            VIEW_TYPE_SENT -> SentViewHolder(inflater.inflate(R.layout.item_sent_request, parent, false))
-            else -> throw IllegalArgumentException("Unknown view type")
+        val style = com.securelegion.design.Design(parent.context)
+        return if (viewType == 0) {
+            ReceivedViewHolder(inflater.inflate(R.layout.item_received_request,parent,false)).apply {
+                itemView.background = style.shape(style.panel,26)
+                acceptBtn.background = style.shape(style.accent,24)
+                declineBtn.background = style.shape(0x22777777,24)
+            }
+        } else SentViewHolder(inflater.inflate(R.layout.item_sent_request,parent,false)).apply {
+            itemView.background = style.shape(style.panel,26)
         }
     }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-        when (val item = listItems[position]) {
-            is ListItem.Section -> {
-                (holder as SectionViewHolder).title.text = item.title
+        val request = items[position]
+        val name = request.displayName.removePrefix("@")
+        when (holder) {
+            is ReceivedViewHolder -> {
+                holder.displayName.text = name
+                holder.username.text = "@$name"
+                holder.avatar.setName(name)
+                holder.acceptBtn.setOnClickListener { onAccept(request) }
+                holder.declineBtn.setOnClickListener { onDecline(request) }
             }
-            is ListItem.ReceivedRequest -> {
-                val h = holder as ReceivedViewHolder
-                val name = item.request.displayName.removePrefix("@")
-                h.displayName.text = name
-                h.username.text = "@$name"
-                h.avatar.setName(name)
-                h.acceptBtn.setOnClickListener { onAccept(item.request) }
-                h.declineBtn.setOnClickListener { onDecline(item.request) }
-            }
-            is ListItem.SentRequest -> {
-                val h = holder as SentViewHolder
-                val name = item.request.displayName.removePrefix("@")
-                h.displayName.text = name
-                h.username.text = "@$name"
-                h.avatar.setName(name)
-                h.cancelBtn.setOnClickListener { onCancelSent(item.request) }
+            is SentViewHolder -> {
+                holder.displayName.text = name
+                holder.username.text = "@$name"
+                holder.avatar.setName(name)
+                holder.cancelBtn.setOnClickListener { onCancelSent(request) }
             }
         }
     }
 
-    override fun getItemCount() = listItems.size
-
-    fun isEmpty() = listItems.none { it !is ListItem.Section }
+    override fun getItemCount() = items.size
+    fun isEmpty() = items.isEmpty()
 }

@@ -27,6 +27,7 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.securelegion.R
+import com.securelegion.design.ChatTints
 import com.securelegion.crypto.NLx402Manager
 import com.securelegion.database.entities.Message
 import com.securelegion.utils.MessageDeliveryUi
@@ -138,6 +139,8 @@ class MessageAdapter(
     private val decryptImageFile: ((ByteArray) -> ByteArray)? = null, // Decrypt AES-GCM encrypted image files
     private val decryptContent: ((String) -> String)? = null // Decrypt AES-GCM encrypted message content
 ) : ListAdapter<ChatListItem, RecyclerView.ViewHolder>(ChatListItemDiffCallback) {
+
+    internal var chatTints: ChatTints? = null
 
     /** Contact name shown in reply quote labels. Set by ChatActivity. */
     var chatContactName: String = ""
@@ -702,19 +705,23 @@ class MessageAdapter(
         val item = getItem(position)
         when (holder) {
             is SentMessageViewHolder -> {
+                holder.messageBubble.backgroundTintList = chatTints?.outgoing
                 Log.d(TAG, "-> Binding SentMessageViewHolder")
                 val message = (item as ChatListItem.MessageItem).message
                 bindSentMessage(holder, message, position)
             }
             is ReceivedMessageViewHolder -> {
+                holder.messageBubble.backgroundTintList = chatTints?.incoming
                 val message = (item as ChatListItem.MessageItem).message
                 bindReceivedMessage(holder, message, position)
             }
             is VoiceSentMessageViewHolder -> {
+                holder.voiceBubble.backgroundTintList = chatTints?.outgoing
                 val message = (item as ChatListItem.MessageItem).message
                 bindVoiceSentMessage(holder, message, position)
             }
             is VoiceReceivedMessageViewHolder -> {
+                holder.voiceBubble.backgroundTintList = chatTints?.incoming
                 val message = (item as ChatListItem.MessageItem).message
                 bindVoiceReceivedMessage(holder, message, position)
             }
@@ -751,6 +758,7 @@ class MessageAdapter(
                 bindPaymentReceived(holder, message, position)
             }
             is PendingMessageViewHolder -> {
+                holder.messageBubble.backgroundTintList = chatTints?.incoming
                 bindPendingMessage(holder, position)
             }
         }
@@ -1750,7 +1758,7 @@ class MessageAdapter(
                 return
             }
 
-            val bitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+            val bitmap = com.securelegion.utils.ImagePicker.thumbnail(imageBytes,1024)
             if (bitmap != null) {
                 imageView.setImageBitmap(bitmap)
             } else {
@@ -1943,7 +1951,38 @@ class MessageAdapter(
     private fun getStatusText(context: Context, message: Message): Int =
         MessageDeliveryUi.statusTextRes(context, message)
 
+    private fun media(holder: RecyclerView.ViewHolder): ImageView? = when (holder) {
+        is StickerSentMessageViewHolder -> holder.gifImage
+        is StickerReceivedMessageViewHolder -> holder.gifImage
+        is ImageSentMessageViewHolder -> holder.messageImage
+        is ImageReceivedMessageViewHolder -> holder.messageImage
+        else -> null
+    }
+
+    private fun releaseImage(view: ImageView) {
+        val old = view.drawable
+        view.setImageDrawable(null)
+        (old as? GifDrawable)?.recycle()
+    }
+
+    fun releasePreviews(list: RecyclerView) {
+        for (index in 0 until list.childCount) {
+            val holder = list.getChildViewHolder(list.getChildAt(index))
+            media(holder)?.let(::releaseImage)
+        }
+    }
+
+    fun restorePreviews(list: RecyclerView) {
+        for (index in 0 until list.childCount) {
+            val holder = list.getChildViewHolder(list.getChildAt(index))
+            val view = media(holder) ?: continue
+            val pos = holder.bindingAdapterPosition
+            if (view.drawable == null && pos in 0 until itemCount) notifyItemChanged(pos)
+        }
+    }
+
     override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
+        media(holder)?.let(::releaseImage)
         super.onViewRecycled(holder)
 
         // Stop any running animations when view is recycled to prevent crashes

@@ -4,7 +4,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/surface_black">
+    android:background="#000000">
 
     <!-- Top Bar (matches message chat header) -->
     <LinearLayout
@@ -169,6 +169,14 @@
     </LinearLayout>
 
     <!-- Messages RecyclerView -->
+    <ImageView
+        android:id="@+id/threadPaper"
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_marginBottom="12dp" android:scaleType="fitXY"
+        android:importantForAccessibility="no"
+        app:layout_constraintTop_toBottomOf="@id/topBar"
+        app:layout_constraintBottom_toBottomOf="parent" />
+
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/messagesRecyclerView"
         android:layout_width="match_parent"

@@ -186,6 +186,7 @@ class FriendRequestWorker(
         if (reclaimed > 0) Log.w(TAG, "Reclaimed $reclaimed expired friend-request lease(s)")
 
         val leaseToken = UUID.randomUUID().toString()
+        dao.expireAcceptances(now - com.securelegion.crypto.HybridSession.MAX_AGE_MS)
         val request = dao.claimNextDue(now, leaseToken, now + LEASE_DURATION_MS)
         if (request == null) {
             scheduleNext(database)

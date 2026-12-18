@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <!-- Both icons enter the same protected activity. It remains enabled for
+             explicit notification and shortcut intents regardless of icon choice. -->
+        <activity android:name=".SplashActivity" android:exported="true"
+            android:launchMode="singleTask" android:theme="@style/Theme.SecureLegion.Splash"
+            tools:node="replace"/>
+        <activity-alias android:name="com.securelegion.SecureLauncher" android:targetActivity=".SplashActivity"
+            android:enabled="true" android:exported="true" android:icon="@mipmap/ic_launcher_secure">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name="com.securelegion.CalculatorLauncher" android:targetActivity=".SplashActivity"
+            android:enabled="false" android:exported="true" android:icon="@mipmap/secure_calculator_launcher"
+            android:label="Calculator">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity android:name=".AppIconActivity" android:exported="false" />
+    </application>
+</manifest>

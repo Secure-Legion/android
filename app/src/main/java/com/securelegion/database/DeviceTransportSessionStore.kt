@@ -124,12 +124,21 @@ internal class DeviceTransportSessionStore(
                 arrayOf(encoded(frame.senderAccount), frame.senderDeviceId, identity.deviceId)
             )).use { check(it.moveToFirst()); it.getInt(0) }
             require(count < 2) { "Receiving session capacity reached" }
+            val xPrivate = DeviceTransportFrame.randomId()
             val seed = DeviceTransportFrame.randomId()
-            val pair = try { RustBridge.generateHybridKEMKeypairFromSeed(seed) }
-                finally { seed.fill(0) }
+            var kemPrivate: ByteArray? = null
             try {
-                require(pair.size == 4800)
-                val payload = pair.copyOfRange(0, 32) + pair.copyOfRange(64, 1632)
+                val xPublic = ByteArray(32)
+                check(com.goterl.lazysodium.LazySodiumAndroid(com.goterl.lazysodium.SodiumAndroid())
+                    .cryptoScalarMultBase(xPublic, xPrivate))
+                val pair = RustBridge.generateHybridKEMKeypairFromSeed(seed)
+                val kemPublic = try {
+                    require(pair.size == 4800)
+                    kemPrivate = pair.copyOfRange(1632, 4800)
+                    pair.copyOfRange(64, 1632)
+                } finally { pair.fill(0) }
+                require(RustBridge.validateHybridPeer(xPublic, kemPublic))
+                val payload = xPublic + kemPublic
                 val reply = DeviceTransportFrame.sign(DeviceTransportFrame.Kind.PREKEY,
                     frame.recipientAccount, frame.senderAccount, identity.deviceId,
                     frame.senderDeviceId, frame.sessionId, frame.counter,
@@ -141,11 +150,15 @@ internal class DeviceTransportSessionStore(
                     "VALUES (?,?,?,?,'rx','prekey',?,0,?,?,?,?,?)",
                     arrayOf(encoded(frame.senderAccount), frame.senderDeviceId,
                         identity.deviceId, frame.sessionId, frame.counter, reply.wire,
-                        pair.copyOfRange(32, 64), pair.copyOfRange(1632, 4800),
+                        xPrivate, kemPrivate,
                         frame.exactWireHash, nowMs))
                 db.setTransactionSuccessful()
                 return reply.wire
-            } finally { pair.fill(0) }
+            } finally {
+                seed.fill(0)
+                xPrivate.fill(0)
+                kemPrivate?.fill(0)
+            }
         } finally { db.endTransaction() }
     }
 
@@ -182,8 +195,11 @@ internal class DeviceTransportSessionStore(
                 frame.payload.copyOfRange(0, 32), frame.payload.copyOfRange(32, 1600))
             try {
                 require(encapsulated.size == 1664)
-                val chain = RustBridge.deriveRootKey(encapsulated.copyOfRange(0, 64),
-                    frame.keyContext)
+                val secret = encapsulated.copyOfRange(0, 64)
+                val chain = try {
+                    require(com.securelegion.crypto.HybridSession.nonzero(secret, 64))
+                    RustBridge.deriveRootKey(secret, frame.keyContext)
+                } finally { secret.fill(0) }
                 try {
                     require(chain.size == 32)
                     db.execSQL("UPDATE device_transport_sessions SET state='ready'," +
@@ -630,7 +646,10 @@ internal class DeviceTransportSessionStore(
             val secret = RustBridge.hybridDecapsulate(session.prekeyX,
                 session.prekeyKem, frame.payload.copyOfRange(1, 1601))
                 ?: throw IllegalArgumentException("Invalid hybrid ciphertext")
-            try { RustBridge.deriveRootKey(secret, prekey.keyContext) }
+                try {
+                    require(com.securelegion.crypto.HybridSession.nonzero(secret, 64))
+                    RustBridge.deriveRootKey(secret, prekey.keyContext)
+                }
             finally { secret.fill(0) }
         } else {
             require(session.state == "ready")

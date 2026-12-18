@@ -8,6 +8,8 @@
 
     <!-- Biometric Authentication -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE" />
+    <uses-permission android:name="android.permission.DETECT_SCREEN_RECORDING" />
 
     <!-- Audio Recording for Voice Messages -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -46,7 +48,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher_secure"
-        android:label="@string/app_name"
+        android:label="${secureAppLabel}"
         android:roundIcon="@mipmap/ic_launcher_secure_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.SecureLegion"
@@ -62,6 +64,9 @@
             android:name=".VaultActivity"
             android:exported="false" />
 
+        <activity android:name=".LibraryActivity" android:exported="false" />
+        <activity android:name=".DiscreetActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".CalculatorActivity" android:exported="false" android:label="Calculator" />
         <activity
             android:name=".PremiumActivity"
             android:exported="false" />
@@ -170,6 +175,10 @@
 
         <activity
             android:name=".SecurityModeActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".MessageEncryptionActivity"
             android:exported="false" />
 
         <activity

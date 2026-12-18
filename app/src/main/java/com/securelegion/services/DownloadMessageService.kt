@@ -1,5 +1,6 @@
 package com.securelegion.services
 
+import com.securelegion.privacy.Discreet
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -80,7 +81,7 @@ class DownloadMessageService : Service() {
         }
 
         // Start foreground with initial notification
-        startForeground(NOTIFICATION_ID, createNotification(contactName, "Preparing download..."))
+        startForeground(NOTIFICATION_ID, Discreet.foreground(this,createNotification(contactName, "Preparing download...")))
 
         // Queue the download (will process sequentially, dedup by pingId)
         synchronized(downloadQueue) {
@@ -857,7 +858,7 @@ class DownloadMessageService : Service() {
     }
 
     private fun updateNotification(contactName: String, message: String) {
-        notificationManager?.notify(NOTIFICATION_ID, createNotification(contactName, message))
+        notificationManager?.notify(NOTIFICATION_ID, Discreet.foreground(this,createNotification(contactName, message)))
     }
 
     private fun showSuccessNotification(contactName: String) {
@@ -934,7 +935,7 @@ class DownloadMessageService : Service() {
             .setGroup("MESSAGES_${currentContactId}")
             .build()
 
-        notificationManager?.notify(successId, notification)
+        if (!Discreet.handled(this@DownloadMessageService,true)) notificationManager?.notify(successId, notification)
     }
 
     private fun showFailureNotification(
@@ -952,7 +953,7 @@ class DownloadMessageService : Service() {
             .setAutoCancel(true)
             .build()
 
-        notificationManager?.notify(NOTIFICATION_ID, notification)
+        if (!Discreet.handled(this@DownloadMessageService,true)) notificationManager?.notify(NOTIFICATION_ID, notification)
 
         // Transition DB state so lock icon reappears for retry (idempotent — safe to call multiple times)
         if (transitionState && pingId != null && contactId > 0) {
@@ -1244,6 +1245,7 @@ class DownloadMessageService : Service() {
                                 val insertResult = messageService.receiveMessage(
                                     encryptedData = encryptedBase64,
                                     senderPublicKey = senderPublicKey,
+                                    senderSignature = signatureBytes,
                                     senderOnionAddress = contact.messagingOnion ?: "",
                                     messageType = com.securelegion.database.entities.Message.MESSAGE_TYPE_TEXT,
                                     pingId = pingId
@@ -1346,6 +1348,7 @@ class DownloadMessageService : Service() {
                                 val insertResult = messageService.receiveMessage(
                                     encryptedData = encryptedBase64,
                                     senderPublicKey = senderPublicKey,
+                                    senderSignature = signatureBytes,
                                     senderOnionAddress = contact.messagingOnion ?: "",
                                     messageType = com.securelegion.database.entities.Message.MESSAGE_TYPE_VOICE,
                                     voiceDuration = voiceDuration ?: 0, // Safe default instead of crash
@@ -1433,6 +1436,7 @@ class DownloadMessageService : Service() {
                                 val insertResult = messageService.receiveMessage(
                                     encryptedData = encryptedBase64,
                                     senderPublicKey = senderPublicKey,
+                                    senderSignature = signatureBytes,
                                     senderOnionAddress = contact.messagingOnion ?: "",
                                     messageType = com.securelegion.database.entities.Message.MESSAGE_TYPE_IMAGE,
                                     pingId = pingId
@@ -1499,6 +1503,7 @@ class DownloadMessageService : Service() {
                     val result = messageService.receiveMessage(
                         encryptedData = encryptedBase64,
                         senderPublicKey = senderPublicKey,
+                        senderSignature = signatureBytes,
                         senderOnionAddress = contact.messagingOnion ?: "",
                         messageType = com.securelegion.database.entities.Message.MESSAGE_TYPE_PAYMENT_REQUEST,
                         pingId = pingId
@@ -1541,6 +1546,7 @@ class DownloadMessageService : Service() {
                     val result = messageService.receiveMessage(
                         encryptedData = encryptedBase64,
                         senderPublicKey = senderPublicKey,
+                        senderSignature = signatureBytes,
                         senderOnionAddress = contact.messagingOnion ?: "",
                         messageType = com.securelegion.database.entities.Message.MESSAGE_TYPE_PAYMENT_SENT,
                         pingId = pingId
@@ -1583,6 +1589,7 @@ class DownloadMessageService : Service() {
                     val result = messageService.receiveMessage(
                         encryptedData = encryptedBase64,
                         senderPublicKey = senderPublicKey,
+                        senderSignature = signatureBytes,
                         senderOnionAddress = contact.messagingOnion ?: "",
                         messageType = com.securelegion.database.entities.Message.MESSAGE_TYPE_PAYMENT_ACCEPTED,
                         pingId = pingId
@@ -1635,6 +1642,7 @@ class DownloadMessageService : Service() {
                                 val insertResult = messageService.receiveMessage(
                                     encryptedData = encryptedBase64,
                                     senderPublicKey = senderPublicKey,
+                                    senderSignature = signatureBytes,
                                     senderOnionAddress = contact.messagingOnion ?: "",
                                     messageType = com.securelegion.database.entities.Message.MESSAGE_TYPE_STICKER,
                                     pingId = pingId
@@ -1694,6 +1702,7 @@ class DownloadMessageService : Service() {
                             messageService.receiveMessage(
                                 encryptedData = encryptedBase64,
                                 senderPublicKey = senderPublicKey,
+                                senderSignature = signatureBytes,
                                 senderOnionAddress = contact.messagingOnion ?: "",
                                 messageType = com.securelegion.database.entities.Message.MESSAGE_TYPE_PROFILE_UPDATE,
                                 pingId = pingId
@@ -1754,6 +1763,7 @@ class DownloadMessageService : Service() {
                             messageService.receiveMessage(
                                 encryptedData = encryptedBase64,
                                 senderPublicKey = senderPublicKey,
+                                senderSignature = signatureBytes,
                                 senderOnionAddress = contact.messagingOnion ?: "",
                                 messageType = com.securelegion.database.entities.Message.MESSAGE_TYPE_REACTION,
                                 pingId = pingId

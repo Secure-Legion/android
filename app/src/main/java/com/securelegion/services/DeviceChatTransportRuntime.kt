@@ -88,6 +88,7 @@ internal class DeviceChatTransportRuntime(
         when (frame.kind) {
             DeviceTransportFrame.Kind.SESSION_REQUEST -> {
                 val prekey = transport.acceptRequest(frame, identity)
+                com.securelegion.database.DeviceChatPqeEvidence.changed()
                 db.beginTransaction()
                 try {
                     DeviceChatDeliveryStore.enqueueResponse(db, DeviceTransportFrame.parse(prekey), System.currentTimeMillis(), inline)
@@ -143,6 +144,7 @@ internal class DeviceChatTransportRuntime(
     }
 
     private fun refresh(sender: ByteArray) {
+        com.securelegion.database.DeviceChatPqeEvidence.changed()
         if (!primary) return
         val contact = db.query(SimpleSQLiteQuery("SELECT id FROM contacts WHERE publicKeyBase64=? AND isBlocked=0",
             arrayOf(Base64.getEncoder().encodeToString(sender)))).use { if (it.moveToFirst()) it.getLong(0) else null }

@@ -88,6 +88,16 @@ class CreateAccountActivity : AppCompatActivity(), KeyboardVisibilityListener {
             RestoreSeedSession.clearLegacyDiskCopy(this)
         }
 
+        val style = com.securelegion.design.Design(this)
+        style.accountHeader(this,if (isRestore) "Restore account" else "Create account",
+            "Pick a username and choose how you’ll unlock Secure on this device.")
+        findViewById<View>(R.id.createButtonContainer).background = style.shape(style.accent,30)
+        findViewById<TextView>(R.id.noPasswordHelperText).setTextColor(style.muted)
+        if (isRestore) findViewById<TextView>(R.id.createAccountButton).text = "Restore account"
+        for (id in listOf(R.id.usernameContainer,R.id.customPasswordToggleContainer,
+            R.id.biometricToggleContainer,R.id.passwordContainer,R.id.confirmPasswordContainer)) {
+            findViewById<View>(id).background = style.shape(style.panel,18)
+        }
         initializeViews()
         setupClickListeners()
 

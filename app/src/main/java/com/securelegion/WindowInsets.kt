@@ -15,7 +15,7 @@ internal interface KeyboardVisibilityListener {
 internal fun Window.applyContentInsets(keyboardListener: KeyboardVisibilityListener? = null) {
     WindowCompat.enableEdgeToEdge(this)
     val content = findViewById<View>(android.R.id.content) ?: return
-    content.setBackgroundColor(Color.BLACK)
+    if (content.background == null) content.setBackgroundColor(Color.BLACK)
     WindowCompat.getInsetsController(this, decorView).apply {
         isAppearanceLightStatusBars = false
         isAppearanceLightNavigationBars = false

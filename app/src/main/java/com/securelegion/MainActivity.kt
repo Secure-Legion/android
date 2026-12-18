@@ -74,10 +74,22 @@ class MainActivity : BaseActivity() {
     companion object {
         private const val TAG = "MainActivity"
         private const val PERMISSION_REQUEST_CALL = 100
-        private const val FRIEND_RETRY_PREFS = "friend_request_retry_map"
     }
 
     private var currentTab = "messages" // Track current tab: "messages", "groups", "contacts", or "wallet"
+    private lateinit var chrome: com.securelegion.design.HomeChrome
+    private lateinit var people: com.securelegion.design.People
+    private var groupLoad: kotlinx.coroutines.Job? = null
+    private var peopleLoad: kotlinx.coroutines.Job? = null
+    private var palette: String? = null
+    private fun refreshList() {
+        when (currentTab) {
+            "groups" -> setupGroupsList()
+            "contacts" -> if (contactsSubTab == "contacts") setupContactsList() else setupRequestsList()
+            else -> setupChatList()
+        }
+    }
+
     private var contactsSubTab = "contacts" // "contacts" or "requests"
     private var currentWallet: Wallet? = null // Track currently selected wallet
     private var isCallMode = false // Track if we're in call mode (Phone icon clicked)
@@ -204,13 +216,38 @@ class MainActivity : BaseActivity() {
             SecureLegionDatabase.getInstance(this@MainActivity, dbPassphrase)
         }
 
+        if (!com.securelegion.utils.SessionManager.needsSignIn &&
+            !com.securelegion.privacy.Discreet.active(this) &&
+            !com.securelegion.privacy.AppGuard.protected(this)) {
+            com.securelegion.utils.SessionManager.setUnlocked(this)
+        }
         setContentView(R.layout.activity_main)
 
         Log.d("MainActivity", "onCreate - initializing views")
 
-        // Setup onboarding carousel cards
-        setupOnboardingCarousel()
-        setupGroupsOnboardingCarousel()
+        palette = com.securelegion.design.Design.readPalette(this)
+        chrome = com.securelegion.design.HomeChrome(this, { checkNotNull(dbDeferred).await() },
+            ::refreshList, ::showAddContactBottomSheet)
+        people = com.securelegion.design.People(this) { contact ->
+            if (isCallMode) startVoiceCallWithContact(contact)
+            else startActivityWithSlideAnimation(Intent(this, ContactOptionsActivity::class.java)
+                .putExtra("CONTACT_ID", contact.id.toLong()).putExtra("CONTACT_NAME", contact.name)
+                .putExtra("CONTACT_ADDRESS", contact.address))
+        }
+        findViewById<View>(R.id.requestsBell).setOnClickListener { showRequestsSubTab() }
+        findViewById<View>(R.id.peopleBack).setOnClickListener {
+            if (contactsSubTab == "requests") showContactsSubTab() else showAllChatsTab()
+        }
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    chrome.clearSearch() -> Unit
+                    currentTab == "contacts" && contactsSubTab == "requests" -> showContactsSubTab()
+                    currentTab != "messages" -> showAllChatsTab()
+                    else -> moveTaskToBack(true)
+                }
+            }
+        })
 
         // Ensure messages tab is shown by default
         findViewById<View>(R.id.chatListContainer).visibility = View.VISIBLE
@@ -269,8 +306,10 @@ class MainActivity : BaseActivity() {
         // }
 
         // Check if we should show groups tab (from group invite notification)
-        if (intent.getBooleanExtra("SHOW_GROUPS", false)) {
-            showGroupsTab()
+        when {
+            intent.getBooleanExtra("SHOW_GROUPS", false) -> showGroupsTab()
+            intent.getBooleanExtra("SHOW_REQUESTS_TAB", false) -> { showContactsTab(); showRequestsSubTab() }
+            intent.getBooleanExtra("SHOW_CONTACTS", false) -> showContactsTab()
         }
 
         // Phone/call tab — voice calling disabled in v1
@@ -338,14 +377,7 @@ class MainActivity : BaseActivity() {
     private fun updateFriendRequestBadge() {
         val rootView = findViewById<View>(android.R.id.content)
         BadgeUtils.updateFriendRequestBadge(this, rootView)
-
-        // Also update compose button badge if on contacts tab
-        val count = BadgeUtils.getPendingFriendRequestCount(this)
-        if (currentTab == "contacts") {
-            BadgeUtils.updateComposeBadge(rootView, count)
-        } else {
-            BadgeUtils.updateComposeBadge(rootView, 0)
-        }
+        updateRequestsPillBadge()
     }
 
     /**
@@ -550,7 +582,7 @@ class MainActivity : BaseActivity() {
         torStatusLabel = "Connecting"
         findViewById<View>(R.id.torStatusDot).setBackgroundResource(R.drawable.status_dot_yellow)
         findViewById<TextView>(R.id.torStatusText).setText(R.string.tunnel_connecting)
-        setupOnboardingCarousel()
+
         findViewById<View>(R.id.torStatusBanner)?.visibility = View.GONE
         ThemedToast.show(this, getString(R.string.tunnel_connecting))
     }
@@ -706,9 +738,12 @@ class MainActivity : BaseActivity() {
         // Notify TorService that app is in foreground (fast bandwidth updates)
         com.securelegion.services.TorService.setForegroundState(true)
 
-        // Refresh onboarding carousel so the "Connect to Network" helper card
-        // appears/disappears as the user toggles Secure Network on the settings page.
-        setupOnboardingCarousel()
+        if (!::chrome.isInitialized) return
+        if (palette != com.securelegion.design.Design.readPalette(this)) {
+            recreate()
+            return
+        }
+        chrome.refreshPins()
 
         // Reload data when returning to MainActivity (receiver stays registered)
         if (currentTab == "messages") {
@@ -835,114 +870,7 @@ class MainActivity : BaseActivity() {
         }
     }
 
-    private fun setupOnboardingCarousel() {
-        val container = findViewById<LinearLayout>(R.id.onboardingCardsContainer) ?: return
-        val prefs = getSharedPreferences("onboarding", MODE_PRIVATE)
-        container.removeAllViews()
 
-        val inflater = layoutInflater
-        var visibleCount = 0
-
-        // Remove the connect card as soon as the service accepts the user's request.
-        if (com.securelegion.services.TorService.isUserDisabled(this)) {
-            val view = inflater.inflate(R.layout.item_onboarding_card, container, false)
-            view.findViewById<TextView>(R.id.cardNumber).text = ""
-            view.findViewById<TextView>(R.id.cardLabel).text = "Connect to Network"
-            view.findViewById<ImageView>(R.id.cardIcon).setImageResource(R.drawable.ic_tor)
-            view.setOnClickListener { connectToNetwork() }
-            view.findViewById<View>(R.id.cardDismiss).visibility = View.GONE
-            container.addView(view)
-            visibleCount++
-        }
-
-        data class OnboardingCard(val num: String, val label: String, val icon: Int, val action: () -> Unit)
-        val cards = listOf(
-            OnboardingCard("1.", "Invite friends", R.drawable.ic_paper_plane) {
-                // Fire Android's native share sheet with an invite link to our download page
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, "Let's switch to Secure: https://securelegion.org/download")
-                }
-                startActivity(Intent.createChooser(shareIntent, "Invite friends"))
-            },
-            OnboardingCard("2.", "Add profile photo", R.drawable.ic_camera) {
-                val i = Intent(this, WalletIdentityActivity::class.java)
-                startActivity(i)
-            },
-            OnboardingCard("3.", "Set up security", R.drawable.ic_shield) {
-                val i = Intent(this, SecurityModeActivity::class.java)
-                startActivity(i)
-            },
-            OnboardingCard("4.", "Add a contact", R.drawable.ic_add_friend) {
-                // Jump to the contacts tab and auto-open the add-contact sheet — the
-                // legacy AddFriendActivity (manual entry) is not the desired entry point.
-                showContactsTab()
-                showAddContactBottomSheet()
-            }
-        )
-
-        for ((idx, card) in cards.withIndex()) {
-            val key = "card_${idx}_dismissed"
-            if (prefs.getBoolean(key, false)) continue
-            visibleCount++
-            val view = inflater.inflate(R.layout.item_onboarding_card, container, false)
-            view.findViewById<TextView>(R.id.cardNumber).text = card.num
-            view.findViewById<TextView>(R.id.cardLabel).text = card.label
-            view.findViewById<ImageView>(R.id.cardIcon).setImageResource(card.icon)
-            view.setOnClickListener { card.action() }
-            view.findViewById<View>(R.id.cardDismiss).setOnClickListener {
-                prefs.edit().putBoolean(key, true).apply()
-                setupOnboardingCarousel()
-            }
-            container.addView(view)
-        }
-
-        // Hide carousel if all cards dismissed
-        val carousel = findViewById<View>(R.id.onboardingCarousel)
-        carousel?.visibility = if (visibleCount == 0) View.GONE else View.VISIBLE
-    }
-
-    private fun setupGroupsOnboardingCarousel() {
-        val container = findViewById<LinearLayout>(R.id.groupsOnboardingCardsContainer) ?: return
-        val prefs = getSharedPreferences("onboarding", MODE_PRIVATE)
-        container.removeAllViews()
-
-        data class OnboardingCard(val num: String, val label: String, val icon: Int, val action: () -> Unit)
-        val cards = listOf(
-            OnboardingCard("1.", "Create a group", R.drawable.ic_contacts) {
-                val i = Intent(this, CreateGroupActivity::class.java)
-                startActivity(i)
-            },
-            OnboardingCard("2.", "Invite members", R.drawable.ic_add_friend) {
-                val i = Intent(this, CreateGroupActivity::class.java)
-                startActivity(i)
-            },
-            OnboardingCard("3.", "Group settings", R.drawable.ic_shield) {
-                com.securelegion.utils.ThemedToast.show(this, "Create a group first")
-            }
-        )
-
-        val inflater = layoutInflater
-        var visibleCount = 0
-        for ((idx, card) in cards.withIndex()) {
-            val key = "groups_card_${idx}_dismissed"
-            if (prefs.getBoolean(key, false)) continue
-            visibleCount++
-            val view = inflater.inflate(R.layout.item_onboarding_card, container, false)
-            view.findViewById<TextView>(R.id.cardNumber).text = card.num
-            view.findViewById<TextView>(R.id.cardLabel).text = card.label
-            view.findViewById<ImageView>(R.id.cardIcon).setImageResource(card.icon)
-            view.setOnClickListener { card.action() }
-            view.findViewById<View>(R.id.cardDismiss).setOnClickListener {
-                prefs.edit().putBoolean(key, true).apply()
-                setupGroupsOnboardingCarousel()
-            }
-            container.addView(view)
-        }
-
-        val carousel = findViewById<View>(R.id.groupsOnboardingCarousel)
-        carousel?.visibility = if (visibleCount == 0) View.GONE else View.VISIBLE
-    }
 
     private fun setupChatList() {
         val chatList = findViewById<RecyclerView>(R.id.chatList)
@@ -1079,6 +1007,7 @@ class MainActivity : BaseActivity() {
                 val chats = chatsWithTimestamp
                     .sortedWith(compareByDescending<Pair<Chat, Long>> { it.first.isPinned }.thenByDescending { it.second })
                     .map { it.first }
+                    .filter { it.nickname.contains(chrome.query,true) || it.lastMessage.contains(chrome.query,true) }
 
                 Log.d("MainActivity", "Loaded ${chats.size} chat threads")
                 chats.forEach { chat ->
@@ -1181,6 +1110,7 @@ class MainActivity : BaseActivity() {
                     }
                     ThemedToast.show(this@MainActivity, "${chat.nickname} ${if (newPinned) "pinned" else "unpinned"}")
                 }
+                chrome.refreshPins()
                 setupChatList()
             } catch (e: Exception) {
                 Log.e("MainActivity", "Failed to toggle pin", e)
@@ -1311,11 +1241,9 @@ class MainActivity : BaseActivity() {
     }
 
     private fun setupContactsList() {
-        val contactsView = findViewById<View>(R.id.contactsView)
-        val contactsList = contactsView.findViewById<RecyclerView>(R.id.contactsList)
-
-        // Load contacts from encrypted database
-        lifecycleScope.launch {
+        if (currentTab != "contacts" || contactsSubTab != "contacts") return
+        peopleLoad?.cancel()
+        peopleLoad = lifecycleScope.launch {
             try {
                 val keyManager = KeyManager.getInstance(this@MainActivity)
                 val dbPassphrase = keyManager.getDatabasePassphrase()
@@ -1341,43 +1269,16 @@ class MainActivity : BaseActivity() {
                 }
 
                 // Update UI on main thread
-                withContext(Dispatchers.Main) {
-                    val emptyContactsState = contactsView.findViewById<View>(R.id.emptyContactsState)
-
-                    if (contacts.isEmpty()) {
-                        contactsList.visibility = View.GONE
-                        emptyContactsState.visibility = View.VISIBLE
-                    } else {
-                        contactsList.visibility = View.VISIBLE
-                        emptyContactsState.visibility = View.GONE
-
-                        contactsList.layoutManager = LinearLayoutManager(this@MainActivity)
-                        contactsList.adapter = ContactAdapter(contacts) { contact ->
-                            if (isCallMode) {
-                                startVoiceCallWithContact(contact)
-                            } else {
-                                val intent = android.content.Intent(this@MainActivity, ContactOptionsActivity::class.java)
-                                intent.putExtra("CONTACT_ID", contact.id.toLong())
-                                intent.putExtra("CONTACT_NAME", contact.name)
-                                intent.putExtra("CONTACT_ADDRESS", contact.address)
-                                startActivityWithSlideAnimation(intent)
-                            }
-                        }
-                    }
-                    Log.i("MainActivity", "Displaying ${contacts.size} contacts in UI")
-                }
-            } catch (e: Exception) {
-                Log.e("MainActivity", "Failed to load contacts from database", e)
-                // Keep contacts list visible even on error
-                withContext(Dispatchers.Main) {
-                    contactsList.visibility = View.VISIBLE
-                }
-            }
+                if (currentTab == "contacts" && contactsSubTab == "contacts") people.show(contacts, chrome.query)
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { ThemedToast.show(this@MainActivity, "Couldn’t load contacts") }
         }
     }
 
     private fun setupGroupsList() {
-        lifecycleScope.launch {
+        groupLoad?.cancel()
+        val query = chrome.query
+        groupLoad = lifecycleScope.launch {
             try {
                 val groupsWithCounts = withContext(Dispatchers.IO) {
                     val keyManager = com.securelegion.crypto.KeyManager.getInstance(this@MainActivity)
@@ -1386,7 +1287,7 @@ class MainActivity : BaseActivity() {
 
                     val groups = database.groupDao().getAllGroups()
 
-                    groups.map { group ->
+                    groups.filter { it.name.contains(query,true) || it.lastMessagePreview.orEmpty().contains(query,true) }.map { group ->
                         val preview = when {
                             group.isPendingInvite -> "Pending invite - tap to accept"
                             !group.lastMessagePreview.isNullOrEmpty() -> group.lastMessagePreview
@@ -1526,6 +1427,7 @@ class MainActivity : BaseActivity() {
                     database.groupDao().setPinned(group.groupId, newPinned)
                 }
                 ThemedToast.show(this@MainActivity, "${group.name} ${if (newPinned) "pinned" else "unpinned"}")
+                chrome.refreshPins()
                 setupGroupsList()
                 // Also refresh messages tab since pinned groups show there
                 if (currentTab == "messages") {
@@ -1614,10 +1516,7 @@ class MainActivity : BaseActivity() {
                     val intent = android.content.Intent(this, CreateGroupActivity::class.java)
                     startActivityWithSlideAnimation(intent)
                 }
-                else -> {
-                    val intent = android.content.Intent(this, ComposeActivity::class.java)
-                    startActivityWithSlideAnimation(intent)
-                }
+                else -> chrome.choose(false)
             }
         }
 
@@ -1721,78 +1620,26 @@ class MainActivity : BaseActivity() {
     }
 
     private fun showAllChatsTab() {
-        Log.d("MainActivity", "Switching to messages tab")
-        // Restore pill labels for chats mode
-        findViewById<TextView>(R.id.tabMessages).text = "Messages"
-        findViewById<TextView>(R.id.tabGroups).text = "Groups"
         currentTab = "messages"
+        chrome.show(currentTab, false)
         findViewById<View>(R.id.chatListContainer).visibility = View.VISIBLE
         findViewById<View>(R.id.groupsView).visibility = View.GONE
         findViewById<View>(R.id.contactsView).visibility = View.GONE
-
-        // Show header and tabs
-        findViewById<View>(R.id.tabsContainer).visibility = View.VISIBLE
-        findViewById<TextView>(R.id.headerTitle).text = "Chats"
-
-        // Restore compose icon and hide compose badge
+        findViewById<android.widget.EditText>(R.id.searchBar).hint = "Search messages"
         setNewMessageIcon(R.drawable.ic_compose)
-        BadgeUtils.updateComposeBadge(findViewById(android.R.id.content), 0)
-
-        // Update search bar hint
-        findViewById<android.widget.EditText>(R.id.searchBar).hint = "Search"
-
-        // Reload message threads when switching back to messages tab
         setupChatList()
-
-        // Clear groups badge (friend request badge may be stale from contacts tab)
-        findViewById<android.widget.TextView>(R.id.groupsBadge).visibility = View.GONE
-
-        // Update tab pill styling - Messages active, Groups inactive
-        findViewById<android.widget.TextView>(R.id.tabMessages).apply {
-            setTextColor(ContextCompat.getColor(context, R.color.tab_pill_active_text))
-            setBackgroundResource(R.drawable.tab_pill_active_bg)
-        }
-
-        findViewById<android.widget.TextView>(R.id.tabGroups).apply {
-            setTextColor(ContextCompat.getColor(context, R.color.text_gray))
-            setBackgroundResource(R.drawable.tab_pill_bg)
-        }
+        updateGroupsBadge()
     }
 
     private fun showGroupsTab() {
-        Log.d("MainActivity", "Switching to groups tab")
-        // Restore pill labels for chats mode
-        findViewById<TextView>(R.id.tabMessages).text = "Messages"
-        findViewById<TextView>(R.id.tabGroups).text = "Groups"
         currentTab = "groups"
+        chrome.show(currentTab, false)
         findViewById<View>(R.id.chatListContainer).visibility = View.GONE
         findViewById<View>(R.id.groupsView).visibility = View.VISIBLE
         findViewById<View>(R.id.contactsView).visibility = View.GONE
-
-        // Show header and tabs
-        findViewById<View>(R.id.tabsContainer).visibility = View.VISIBLE
-        findViewById<TextView>(R.id.headerTitle).text = "Groups"
-
-        // Show create group icon and hide compose badge
+        findViewById<android.widget.EditText>(R.id.searchBar).hint = "Search groups"
         setNewMessageIcon(R.drawable.ic_create_group)
-        BadgeUtils.updateComposeBadge(findViewById(android.R.id.content), 0)
-
-        // Update search bar hint
-        findViewById<android.widget.EditText>(R.id.searchBar).hint = "Search"
-
-        // Load groups and invites
         setupGroupsList()
-
-        // Update tab pill styling - Groups active, Messages inactive
-        findViewById<android.widget.TextView>(R.id.tabMessages).apply {
-            setTextColor(ContextCompat.getColor(context, R.color.text_gray))
-            setBackgroundResource(R.drawable.tab_pill_bg)
-        }
-
-        findViewById<android.widget.TextView>(R.id.tabGroups).apply {
-            setTextColor(ContextCompat.getColor(context, R.color.tab_pill_active_text))
-            setBackgroundResource(R.drawable.tab_pill_active_bg)
-        }
     }
 
     private fun showContactsTab() {
@@ -1802,78 +1649,31 @@ class MainActivity : BaseActivity() {
         findViewById<View>(R.id.groupsView).visibility = View.GONE
         findViewById<View>(R.id.contactsView).visibility = View.VISIBLE
 
-        // Show tabs and set to Contacts/Requests pills
-        findViewById<View>(R.id.tabsContainer).visibility = View.VISIBLE
-        findViewById<TextView>(R.id.headerTitle).text = "Contacts"
-
-        // Relabel pills for contacts mode
-        findViewById<TextView>(R.id.tabMessages).text = "Contacts"
-        findViewById<TextView>(R.id.tabGroups).text = "Requests"
-
-        // Update request badge count on Requests pill
-        updateRequestsPillBadge()
-
-        // Swap compose icon to + (add friend)
         setNewMessageIcon(R.drawable.ic_add_friend)
-        BadgeUtils.updateComposeBadge(findViewById(android.R.id.content), 0)
-
-        // Update search bar hint
-        findViewById<android.widget.EditText>(R.id.searchBar).hint = "Search contacts..."
-
-        // Always default to the Contacts sub-tab. Callers that want Requests
-        // (e.g. SHOW_REQUESTS_TAB intent) call showRequestsSubTab() explicitly after this.
         showContactsSubTab()
     }
 
     private fun showContactsSubTab() {
         contactsSubTab = "contacts"
-        val contactsView = findViewById<View>(R.id.contactsView)
-
-        contactsView.findViewById<View>(R.id.contactsList).visibility = View.VISIBLE
-        contactsView.findViewById<View>(R.id.requestsList).visibility = View.GONE
-        contactsView.findViewById<View>(R.id.emptyRequestsState).visibility = View.GONE
-
-        // Update pill styling — Contacts active
-        findViewById<android.widget.TextView>(R.id.tabMessages).apply {
-            setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.tab_pill_active_text))
-            setBackgroundResource(R.drawable.tab_pill_active_bg)
-        }
-        findViewById<android.widget.TextView>(R.id.tabGroups).apply {
-            setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.text_gray))
-            setBackgroundResource(R.drawable.tab_pill_bg)
-        }
-
-        // Update search bar hint
-        findViewById<android.widget.EditText>(R.id.searchBar).hint = "Search contacts..."
-
+        chrome.show(currentTab,false)
+        findViewById<View>(R.id.requestsList).visibility = View.GONE
+        findViewById<View>(R.id.emptyRequestsState).visibility = View.GONE
+        findViewById<android.widget.EditText>(R.id.searchBar).hint = "Search contacts"
+        updateRequestsPillBadge()
         setupContactsList()
     }
 
     private fun showRequestsSubTab() {
         contactsSubTab = "requests"
-        val contactsView = findViewById<View>(R.id.contactsView)
-
-        contactsView.findViewById<View>(R.id.contactsList).visibility = View.GONE
-        contactsView.findViewById<View>(R.id.emptyContactsState).visibility = View.GONE
-        contactsView.findViewById<View>(R.id.requestsList).visibility = View.VISIBLE
-
-        // Update pill styling — Requests active
-        findViewById<android.widget.TextView>(R.id.tabMessages).apply {
-            setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.text_gray))
-            setBackgroundResource(R.drawable.tab_pill_bg)
-        }
-        findViewById<android.widget.TextView>(R.id.tabGroups).apply {
-            setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.tab_pill_active_text))
-            setBackgroundResource(R.drawable.tab_pill_active_bg)
-        }
-
-        // Update search bar hint
-        findViewById<android.widget.EditText>(R.id.searchBar).hint = "Search requests..."
-
+        chrome.show(currentTab,true)
+        findViewById<View>(R.id.emptyContactsState).visibility = View.GONE
+        findViewById<android.widget.EditText>(R.id.searchBar).hint = "Search requests"
+        updateRequestsPillBadge()
         setupRequestsList()
     }
 
     private fun setupRequestsList() {
+        if (currentTab != "contacts" || contactsSubTab != "requests") return
         val contactsView = findViewById<View>(R.id.contactsView)
         val requestsList = contactsView.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.requestsList)
         val emptyRequestsState = contactsView.findViewById<View>(R.id.emptyRequestsState)
@@ -1902,7 +1702,8 @@ class MainActivity : BaseActivity() {
             Log.i("MainActivity", "Removed stale undecrypted placeholder friend request(s)")
         }
 
-        if (requests.isEmpty()) {
+        val filtered = chrome.filterRequests(requests)
+        if (filtered.isEmpty()) {
             requestsList.visibility = View.GONE
             emptyRequestsState.visibility = View.VISIBLE
             return
@@ -1918,7 +1719,7 @@ class MainActivity : BaseActivity() {
         )
         requestsList.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this)
         requestsList.adapter = adapter
-        adapter.updateRequests(requests)
+        adapter.updateRequests(filtered)
 
         // After adapter filtering, check if there are actually visible items
         if (adapter.isEmpty()) {
@@ -1943,105 +1744,21 @@ class MainActivity : BaseActivity() {
                     return@launch
                 }
                 val senderUsername = senderCard.displayName
-                val senderFriendRequestOnion = senderCard.friendRequestOnion
-                val senderX25519PublicKey = senderCard.x25519PublicKey
-                val senderX25519PublicKeyBase64 = android.util.Base64.encodeToString(senderX25519PublicKey, android.util.Base64.NO_WRAP)
-                val senderKyberPublicKey: ByteArray? = senderCard.kyberPublicKey.takeIf { it.isNotEmpty() }
-
-                // Build own contact card
-                val keyManager = KeyManager.getInstance(this@MainActivity)
-                val ownCard = com.securelegion.models.ContactCard(
-                    displayName = keyManager.getUsername() ?: throw Exception("Username not set"),
-                    solanaPublicKey = keyManager.getSolanaPublicKey(),
-                    x25519PublicKey = keyManager.getEncryptionPublicKey(),
-                    kyberPublicKey = keyManager.getKyberPublicKey(),
-                    solanaAddress = keyManager.getSolanaAddress(),
-                    friendRequestOnion = keyManager.getFriendRequestOnion() ?: throw Exception("FR onion not set"),
-                    messagingOnion = keyManager.getMessagingOnion() ?: throw Exception("Messaging onion not set"),
-                    voiceOnion = keyManager.getVoiceOnion().takeUnless { it.isNullOrBlank() } ?: "",
-                    contactPin = keyManager.getContactPin() ?: throw Exception("Contact PIN not set"),
-                    inviteToken = keyManager.getInviteToken() ?: keyManager.generateAndStoreInviteToken(),
-                    ipfsCid = keyManager.deriveContactListCID(),
-                    timestamp = System.currentTimeMillis() / 1000
-                )
-
-                // Hybrid Kyber encapsulation
-                var hybridSharedSecret: ByteArray? = null
-                val kyberCiphertextBase64 = withContext(Dispatchers.IO) {
-                    if (senderKyberPublicKey != null && senderKyberPublicKey.any { it != 0.toByte() }) {
-                        val encapResult = com.securelegion.crypto.RustBridge.hybridEncapsulate(senderX25519PublicKey, senderKyberPublicKey)
-                        hybridSharedSecret = encapResult.copyOfRange(0, 64)
-                        android.util.Base64.encodeToString(encapResult.copyOfRange(64, encapResult.size), android.util.Base64.NO_WRAP)
-                    } else null
-                }
-
-                // Build + sign Phase 2 payload
-                val phase2UnsignedJson = org.json.JSONObject().apply {
-                    put("contact_card", org.json.JSONObject(ownCard.toJson()))
-                    if (kyberCiphertextBase64 != null) put("kyber_ciphertext", kyberCiphertextBase64)
-                    put("phase", 2)
-                }.toString()
-
-                val phase2Signature = com.securelegion.crypto.RustBridge.signData(
-                    phase2UnsignedJson.toByteArray(Charsets.UTF_8), keyManager.getSigningKeyBytes()
-                )
-                val phase2Payload = org.json.JSONObject(phase2UnsignedJson).apply {
-                    put("ed25519_public_key", android.util.Base64.encodeToString(keyManager.getSigningPublicKey(), android.util.Base64.NO_WRAP))
-                    put("signature", android.util.Base64.encodeToString(phase2Signature, android.util.Base64.NO_WRAP))
-                    put("signed_payload", android.util.Base64.encodeToString(phase2UnsignedJson.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP))
-                }.toString()
-
-                // Encrypt with sender's X25519 key
-                val encryptedPhase2 = withContext(Dispatchers.IO) {
-                    com.securelegion.crypto.RustBridge.encryptMessage(phase2Payload, senderX25519PublicKey)
-                }
-
-                // Persist the exact Phase 2 outbox row before consuming the incoming UI item.
-                // If the process dies after this point, WorkManager can still deliver it.
-                val requestId = java.util.UUID.randomUUID().toString()
-                val partialContactJson = org.json.JSONObject().apply {
-                    put("username", senderUsername)
-                    put("friend_request_onion", senderFriendRequestOnion)
-                    put("x25519_public_key", senderX25519PublicKeyBase64)
-                    if (senderKyberPublicKey != null)
-                        put("kyber_public_key", android.util.Base64.encodeToString(senderKyberPublicKey, android.util.Base64.NO_WRAP))
-                    if (hybridSharedSecret != null)
-                        put("hybrid_shared_secret", android.util.Base64.encodeToString(hybridSharedSecret, android.util.Base64.NO_WRAP))
-                }.toString()
-                val outgoingRequest = com.securelegion.models.PendingFriendRequest(
-                    displayName = senderUsername,
-                    ipfsCid = senderFriendRequestOnion,
-                    direction = com.securelegion.models.PendingFriendRequest.DIRECTION_OUTGOING,
-                    status = com.securelegion.models.PendingFriendRequest.STATUS_SENDING,
-                    timestamp = System.currentTimeMillis(),
-                    contactCardJson = partialContactJson,
-                    id = requestId
-                )
-                persistPhase2RetryRecord(
-                    uiRequestId = requestId,
-                    recipientOnion = senderFriendRequestOnion,
-                    encryptedPhase2 = encryptedPhase2,
-                    partialContactJson = partialContactJson,
-                    outgoingRequest = outgoingRequest
-                )
-                removePendingRequest(request)
+                com.securelegion.services.HybridFriendAcceptance.accept(applicationContext, request, senderCard)
 
                 com.securelegion.utils.ThemedToast.show(this@MainActivity, "Accepting request from $senderUsername...")
                 setupRequestsList()
                 updateRequestsPillBadge()
                 updateFriendRequestBadge()
 
-                // Fire Phase 2 send via TorService background
-                com.securelegion.services.TorService.acceptFriendRequestInBackground(
-                    requestId, senderFriendRequestOnion, encryptedPhase2, applicationContext
-                )
 
                 // Switch to Contacts tab so user sees the new contact being added
                 showContactsTab()
 
             } catch (e: Exception) {
-                Log.e("MainActivity", "Phase 2 accept failed", e)
-                com.securelegion.utils.ThemedToast.show(this@MainActivity, "Failed to accept: ${e.message}")
+                Log.w("MainActivity", "Secure acceptance deferred")
+                com.securelegion.utils.ThemedToast.show(this@MainActivity,
+                    (e as? com.securelegion.crypto.SetupFailure)?.message ?: "Secure setup incomplete. Try again.")
             }
         }
     }
@@ -2061,27 +1778,6 @@ class MainActivity : BaseActivity() {
         updateRequestsPillBadge()
     }
 
-    private fun savePendingFriendRequest(
-        request: com.securelegion.models.PendingFriendRequest
-    ): Boolean {
-        val prefs = getSharedPreferences("friend_requests", android.content.Context.MODE_PRIVATE)
-        val existing = prefs.getStringSet("pending_requests_v2", mutableSetOf()) ?: mutableSetOf()
-        // Dedup by (direction, ipfsCid) so re-adds replace rather than accumulate.
-        val newSet = mutableSetOf<String>()
-        for (json in existing) {
-            try {
-                val e = com.securelegion.models.PendingFriendRequest.fromJson(json)
-                if (e.ipfsCid != request.ipfsCid || e.direction != request.direction) {
-                    newSet.add(json)
-                }
-            } catch (_: Exception) {
-                newSet.add(json)
-            }
-        }
-        newSet.add(request.toJson())
-        return prefs.edit().putStringSet("pending_requests_v2", newSet).commit()
-    }
-
     private fun removePendingRequest(request: com.securelegion.models.PendingFriendRequest) {
         val prefs = getSharedPreferences("friend_requests", android.content.Context.MODE_PRIVATE)
         val requestsSet = prefs.getStringSet("pending_requests_v2", mutableSetOf())?.toMutableSet() ?: mutableSetOf()
@@ -2093,66 +1789,8 @@ class MainActivity : BaseActivity() {
         prefs.edit().putStringSet("pending_requests_v2", requestsSet).apply()
     }
 
-    private suspend fun persistPhase2RetryRecord(
-        uiRequestId: String,
-        recipientOnion: String,
-        encryptedPhase2: ByteArray,
-        partialContactJson: String,
-        outgoingRequest: com.securelegion.models.PendingFriendRequest
-    ) {
-        withContext(Dispatchers.IO) {
-            val keyManager = KeyManager.getInstance(this@MainActivity)
-            val dbPassphrase = keyManager.getDatabasePassphrase()
-            val database = SecureLegionDatabase.getInstance(this@MainActivity, dbPassphrase)
-            val now = System.currentTimeMillis()
-
-            val entity = PendingFriendRequestEntity(
-                recipientOnion = recipientOnion,
-                phase = PendingFriendRequestEntity.PHASE_2_SENT,
-                direction = PendingFriendRequestEntity.DIRECTION_OUTGOING,
-                needsRetry = true,
-                nextRetryAt = now,
-                phase2PayloadBase64 = Base64.encodeToString(encryptedPhase2, Base64.NO_WRAP),
-                contactCardJson = partialContactJson,
-                leaseToken = null,
-                leaseExpiresAt = 0L
-            )
-            val dbId = database.pendingFriendRequestDao().insertRequest(entity)
-            if (dbId <= 0L) {
-                throw IllegalStateException("Room did not persist the Phase 2 retry row")
-            }
-            if (!rememberRetryDbId(uiRequestId, dbId)) {
-                database.pendingFriendRequestDao().deleteById(dbId)
-                throw IllegalStateException("Could not persist the Phase 2 retry mapping")
-            }
-            if (!savePendingFriendRequest(outgoingRequest)) {
-                getSharedPreferences(FRIEND_RETRY_PREFS, Context.MODE_PRIVATE)
-                    .edit()
-                    .remove(uiRequestId)
-                    .commit()
-                database.pendingFriendRequestDao().deleteById(dbId)
-                throw IllegalStateException("Could not persist the outgoing Phase 2 UI state")
-            }
-            Log.d(TAG, "Persisted Phase 2 retry record (ui=$uiRequestId, db=$dbId)")
-        }
-    }
-
-    private fun rememberRetryDbId(uiRequestId: String, dbId: Long): Boolean {
-        return getSharedPreferences(FRIEND_RETRY_PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putLong(uiRequestId, dbId)
-            .commit()
-    }
-
     private fun updateRequestsPillBadge() {
-        val count = BadgeUtils.getPendingFriendRequestCount(this)
-        val badge = findViewById<android.widget.TextView>(R.id.groupsBadge)
-        if (currentTab == "contacts" && count > 0) {
-            badge.text = count.toString()
-            badge.visibility = View.VISIBLE
-        } else if (currentTab == "contacts") {
-            badge.visibility = View.GONE
-        }
+        if (::chrome.isInitialized) chrome.requests(BadgeUtils.getPendingFriendRequestCount(this))
     }
 
     private fun showAddContactBottomSheet() {

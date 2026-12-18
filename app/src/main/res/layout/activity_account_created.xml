@@ -18,38 +18,27 @@
             android:layout_height="wrap_content"
             android:orientation="vertical"
             android:fitsSystemWindows="true"
-            android:paddingStart="40dp"
-            android:paddingEnd="40dp"
-            android:paddingTop="80dp"
+            android:paddingHorizontal="18dp"
+            android:paddingTop="10dp"
             android:paddingBottom="48dp">
 
-            <!-- Title -->
-            <TextView
-                android:id="@+id/titleText"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Recovery Phrase"
-                android:fontFamily="@font/space_grotesk_bold"
-                android:textSize="34sp"
-                android:textColor="#FFFFFF" />
-
-            <!-- Subtitle -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="Write down these 12 words in order. This is the only way to recover your account."
-                android:fontFamily="@font/poppins_regular"
-                android:textSize="14sp"
-                android:textColor="#999999"
-                android:lineSpacingMultiplier="1.3" />
+            <include android:id="@+id/accountHeader" layout="@layout/account_heading"/>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="12dp" android:gravity="center_vertical">
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content"
+                    android:layout_weight="1" android:text="12 recovery words" android:textColor="#FFFFFF"
+                    android:fontFamily="@font/space_grotesk_bold" android:textSize="16sp" />
+                <TextView android:id="@+id/toggleWords" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:minHeight="48dp" android:gravity="center"
+                    android:text="Hide words" android:paddingHorizontal="8dp" android:focusable="true" />
+            </LinearLayout>
 
             <!-- Seed Phrase 2-Column Grid -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:layout_marginTop="24dp">
+                android:layout_marginTop="6dp">
 
                 <!-- Row 1: words 1 & 7 -->
                 <LinearLayout
@@ -61,13 +50,14 @@
                     <TextView
                         android:id="@+id/word1"
                         android:layout_width="0dp"
-                        android:layout_height="48dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
                         android:layout_weight="1"
                         android:layout_marginEnd="8dp"
                         android:background="@drawable/seed_word_pill_bg"
                         android:gravity="center_vertical"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="16dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
                         android:textColor="#000000"
                         android:textSize="15sp"
                         android:fontFamily="@font/poppins_medium" />
@@ -75,13 +65,14 @@
                     <TextView
                         android:id="@+id/word7"
                         android:layout_width="0dp"
-                        android:layout_height="48dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
                         android:layout_weight="1"
                         android:layout_marginStart="8dp"
                         android:background="@drawable/seed_word_pill_bg"
                         android:gravity="center_vertical"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="16dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
                         android:textColor="#000000"
                         android:textSize="15sp"
                         android:fontFamily="@font/poppins_medium" />
@@ -98,13 +89,14 @@
                     <TextView
                         android:id="@+id/word2"
                         android:layout_width="0dp"
-                        android:layout_height="48dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
                         android:layout_weight="1"
                         android:layout_marginEnd="8dp"
                         android:background="@drawable/seed_word_pill_bg"
                         android:gravity="center_vertical"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="16dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
                         android:textColor="#000000"
                         android:textSize="15sp"
                         android:fontFamily="@font/poppins_medium" />
@@ -112,13 +104,14 @@
                     <TextView
                         android:id="@+id/word8"
                         android:layout_width="0dp"
-                        android:layout_height="48dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
                         android:layout_weight="1"
                         android:layout_marginStart="8dp"
                         android:background="@drawable/seed_word_pill_bg"
                         android:gravity="center_vertical"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="16dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
                         android:textColor="#000000"
                         android:textSize="15sp"
                         android:fontFamily="@font/poppins_medium" />
@@ -135,13 +128,14 @@
                     <TextView
                         android:id="@+id/word3"
                         android:layout_width="0dp"
-                        android:layout_height="48dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
                         android:layout_weight="1"
                         android:layout_marginEnd="8dp"
                         android:background="@drawable/seed_word_pill_bg"
                         android:gravity="center_vertical"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="16dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
                         android:textColor="#000000"
                         android:textSize="15sp"
                         android:fontFamily="@font/poppins_medium" />
@@ -149,13 +143,14 @@
                     <TextView
                         android:id="@+id/word9"
                         android:layout_width="0dp"
-                        android:layout_height="48dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
                         android:layout_weight="1"
                         android:layout_marginStart="8dp"
                         android:background="@drawable/seed_word_pill_bg"
                         android:gravity="center_vertical"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="16dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
                         android:textColor="#000000"
                         android:textSize="15sp"
                         android:fontFamily="@font/poppins_medium" />
@@ -172,13 +167,14 @@
                     <TextView
                         android:id="@+id/word4"
                         android:layout_width="0dp"
-                        android:layout_height="48dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
                         android:layout_weight="1"
                         android:layout_marginEnd="8dp"
                         android:background="@drawable/seed_word_pill_bg"
                         android:gravity="center_vertical"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="16dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
                         android:textColor="#000000"
                         android:textSize="15sp"
                         android:fontFamily="@font/poppins_medium" />
@@ -186,13 +182,14 @@
                     <TextView
                         android:id="@+id/word10"
                         android:layout_width="0dp"
-                        android:layout_height="48dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
                         android:layout_weight="1"
                         android:layout_marginStart="8dp"
                         android:background="@drawable/seed_word_pill_bg"
                         android:gravity="center_vertical"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="16dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
                         android:textColor="#000000"
                         android:textSize="15sp"
                         android:fontFamily="@font/poppins_medium" />
@@ -209,13 +206,14 @@
                     <TextView
                         android:id="@+id/word5"
                         android:layout_width="0dp"
-                        android:layout_height="48dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
                         android:layout_weight="1"
                         android:layout_marginEnd="8dp"
                         android:background="@drawable/seed_word_pill_bg"
                         android:gravity="center_vertical"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="16dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
                         android:textColor="#000000"
                         android:textSize="15sp"
                         android:fontFamily="@font/poppins_medium" />
@@ -223,13 +221,14 @@
                     <TextView
                         android:id="@+id/word11"
                         android:layout_width="0dp"
-                        android:layout_height="48dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
                         android:layout_weight="1"
                         android:layout_marginStart="8dp"
                         android:background="@drawable/seed_word_pill_bg"
                         android:gravity="center_vertical"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="16dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
                         android:textColor="#000000"
                         android:textSize="15sp"
                         android:fontFamily="@font/poppins_medium" />
@@ -245,13 +244,14 @@
                     <TextView
                         android:id="@+id/word6"
                         android:layout_width="0dp"
-                        android:layout_height="48dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
                         android:layout_weight="1"
                         android:layout_marginEnd="8dp"
                         android:background="@drawable/seed_word_pill_bg"
                         android:gravity="center_vertical"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="16dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
                         android:textColor="#000000"
                         android:textSize="15sp"
                         android:fontFamily="@font/poppins_medium" />
@@ -259,13 +259,14 @@
                     <TextView
                         android:id="@+id/word12"
                         android:layout_width="0dp"
-                        android:layout_height="48dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
                         android:layout_weight="1"
                         android:layout_marginStart="8dp"
                         android:background="@drawable/seed_word_pill_bg"
                         android:gravity="center_vertical"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="16dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
                         android:textColor="#000000"
                         android:textSize="15sp"
                         android:fontFamily="@font/poppins_medium" />

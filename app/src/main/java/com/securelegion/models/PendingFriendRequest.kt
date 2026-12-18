@@ -33,6 +33,7 @@ data class PendingFriendRequest(
         const val STATUS_PENDING = "pending"
         const val STATUS_ACCEPTED = "accepted"
         const val STATUS_FAILED = "failed"
+        const val STATUS_SETUP_FAILED = "setup_failed"
         const val STATUS_SENDING = "sending"
         const val STATUS_INVALID_PIN = "invalid_pin"
 

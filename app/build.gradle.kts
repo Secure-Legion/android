@@ -33,6 +33,7 @@ android {
 
     defaultConfig {
         applicationId = "com.securelegion"
+        manifestPlaceholders["secureAppLabel"] = "@string/app_name"
         minSdk = 29  // Android 10+
         targetSdk = 36
         versionCode = 58
@@ -210,8 +211,10 @@ android {
 
         create("fdroid") {
             dimension = "version"
-            applicationId = "com.securelegion.fdroid"
-            versionNameSuffix = "-fdroid"
+            val pqLocal = project.providers.gradleProperty("pqLocal").orNull == "true"
+            applicationId = if (pqLocal) "com.securelegion.fdroid.pqtest" else "com.securelegion.fdroid"
+            versionNameSuffix = if (pqLocal) "-fdroid-pqtest" else "-fdroid"
+            if (pqLocal) manifestPlaceholders["secureAppLabel"] = "Secure PQ Test"
 
             signingConfig = signingConfigs.getByName("release")
 
@@ -257,6 +260,10 @@ android {
                 "META-INF/INDEX.LIST"
             )
         }
+    }
+
+    if (providers.gradleProperty("pqLocal").orNull == "true") {
+        sourceSets.getByName("fdroid").manifest.srcFile("src/pqLocal/AndroidManifest.xml")
     }
 
     buildTypes {

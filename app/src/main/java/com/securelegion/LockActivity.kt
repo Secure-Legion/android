@@ -3,6 +3,8 @@ package com.securelegion
 import android.content.Intent
 import android.graphics.Rect
 import android.os.Bundle
+import com.securelegion.privacy.AppGuard
+import com.securelegion.privacy.Discreet
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -39,6 +41,7 @@ class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
     }
 
     private lateinit var biometricHelper: BiometricAuthHelper
+    private var loginEpoch = -1L
     private var isProcessingDistress = false
     private var isPasswordVisible = false // Track password visibility state
 
@@ -69,6 +72,12 @@ class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
 
         super.onCreate(savedInstanceState)
 
+        if (Discreet.active(this) && !AppGuard.consumeEntry()) {
+            AppGuard.lock(this)
+            finish()
+            return
+        }
+        loginEpoch = AppGuard.generation
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
             cancelConnectRequest()
         }
@@ -84,10 +93,7 @@ class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
         SessionManager.setLocked(this, promptForSignIn = needsSignIn)
 
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-        if (needsSignIn) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
-        }
+
 
         // Keep the lock screen on the task. Never restart it over the launcher or recovery.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -99,6 +105,13 @@ class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
 
         setContentView(R.layout.activity_lock)
         setupForgotPasswordText()
+        val style = com.securelegion.design.Design(this)
+        findViewById<View>(R.id.lockHero).background = com.securelegion.design.ContourPanel(style,38)
+        findViewById<android.widget.TextView>(R.id.lockHeading).setTextColor(style.onContour)
+        findViewById<View>(R.id.unlockButton).background = style.shape(style.accent,28)
+        findViewById<View>(R.id.passwordInputContainer).background = style.shape(style.panel,18,0x33778899)
+        findViewById<EditText>(R.id.passwordInput).isSaveEnabled = false
+        sizeHero(false)
         if (!needsSignIn) {
             setupPasswordlessUnlock(keyManager)
             return
@@ -148,6 +161,7 @@ class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
         val hint = findViewById<TextView>(R.id.subtitleText)
         val retry = findViewById<TextView>(R.id.unlockButton)
         val recovery = findViewById<View>(R.id.forgotPasswordText)
+        title.visibility = View.VISIBLE
         retry.setText(R.string.unlock_retry)
         retry.setOnClickListener {
             title.setText(R.string.unlock_in_progress)
@@ -225,6 +239,7 @@ class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
         biometricHelper.authenticateWithBiometric(
             activity = this,
             onSuccess = { password ->
+                if (loginEpoch != AppGuard.generation || isFinishing || isDestroyed) return@authenticateWithBiometric
                 Log.i("LockActivity", "Biometric authentication successful")
                 val keyManager = KeyManager.getInstance(this)
 
@@ -256,7 +271,33 @@ class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
         )
     }
 
+    private fun sizeHero(keyboard: Boolean) {
+        val hero = findViewById<View>(R.id.lockHero) ?: return
+        val compact = keyboard || resources.configuration.screenHeightDp < 690
+        val density = resources.displayMetrics.density
+        hero.layoutParams = hero.layoutParams.apply { height = ((if (compact) 140 else 300) * density).toInt() }
+        val logo = findViewById<View>(R.id.logoImage)
+        logo.layoutParams = logo.layoutParams.apply {
+            width = ((if (compact) 60 else 98) * density).toInt()
+            height = width
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!isFinishing && loginEpoch >= 0 && loginEpoch != AppGuard.generation) {
+            AppGuard.route(this)
+            finish()
+        }
+    }
+
+    override fun onStop() {
+        findViewById<EditText>(R.id.passwordInput)?.text?.clear()
+        super.onStop()
+    }
+
     override fun onKeyboardVisibilityChanged(visible: Boolean) {
+        sizeHero(visible)
         val submit = findViewById<View>(R.id.unlockButton) ?: return
         if (visible && submit.isShown) {
             findViewById<View>(android.R.id.content).doOnNextLayout {
@@ -470,6 +511,8 @@ class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
      * Unlock the app and navigate to MainActivity
      */
     private fun unlockApp() {
+        if (loginEpoch != AppGuard.generation || isFinishing || isDestroyed) return
+        AppGuard.unlock()
         // An explicit connection request is handled after authentication completes.
         // Ordinary unlocks continue to honor the user's Tunnel switch.
         if (intent.action != ACTION_CONNECT) {
@@ -538,7 +581,9 @@ class LockActivity : AppCompatActivity(), KeyboardVisibilityListener {
             openMessagesAndConnect()
             return
         }
-        startActivity(nextIntent)
+        if (LibraryActivity.awaitingSignIn() && nextIntent.component?.className == MainActivity::class.java.name) {
+            startActivities(arrayOf(nextIntent,Intent(this,LibraryActivity::class.java)))
+        } else startActivity(nextIntent)
         finish()
     }
 

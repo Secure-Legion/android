@@ -63,7 +63,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
  */
 @Database(
     entities = [Contact::class, Message::class, MessageReaction::class, Wallet::class, ReceivedId::class, UsedSignature::class, Group::class, CrdtOpLog::class, CallHistory::class, CallQualityLog::class, PingInbox::class, ContactKeyChain::class, SkippedMessageKey::class, PendingFriendRequest::class, PendingPing::class, GroupPeer::class, PendingGroupDelivery::class, PendingGroupApplyAck::class, com.securelegion.database.entities.PendingProfilePhoto::class, com.securelegion.database.entities.VaultItem::class, DeviceRoster::class, AuthorizedDevice::class],
-    version = 70,
+    version = 71,
     exportSchema = false
 )
 abstract class SecureLegionDatabase : RoomDatabase() {
@@ -95,6 +95,9 @@ abstract class SecureLegionDatabase : RoomDatabase() {
 
         @Volatile
         private var INSTANCE: SecureLegionDatabase? = null
+
+        private val accountEpoch = kotlinx.coroutines.flow.MutableStateFlow(0L)
+        internal val accountChanges: kotlinx.coroutines.flow.StateFlow<Long> = accountEpoch
 
         /**
          * Migration from version 1 to 2: Add isDistressContact field
@@ -1261,8 +1264,13 @@ abstract class SecureLegionDatabase : RoomDatabase() {
 
         private fun hasColumn(db: SupportSQLiteDatabase, table: String,
                               column: String): Boolean {
-            require(table in setOf("device_sync_outbox", "device_sync_pending", "messages") &&
-                column in setOf("is_live", "isDeviceSyncImported"))
+            require(when (table) {
+                "device_sync_outbox", "device_sync_pending" -> column == "is_live"
+                "messages" -> column == "isDeviceSyncImported"
+                "contact_key_chains" -> column in setOf("hybridState", "exchangeFingerprint", "authenticatedPeerGeneration")
+                "pending_friend_requests" -> column in setOf("acceptanceId", "acceptancePeer")
+                else -> false
+            })
             return db.query("PRAGMA table_info($table)").use { cursor ->
                 val name = cursor.getColumnIndexOrThrow("name")
                 var found = false
@@ -1337,6 +1345,21 @@ abstract class SecureLegionDatabase : RoomDatabase() {
 
         private val MIGRATION_69_70 = object : Migration(69, 70) {
             override fun migrate(db: SupportSQLiteDatabase) = DeviceChatDeliveryStore.createTables(db)
+        }
+
+        internal val MIGRATION_70_71 = object : Migration(70, 71) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                fun add(table: String, name: String, type: String) {
+                    if (!hasColumn(db, table, name)) db.execSQL("ALTER TABLE $table ADD COLUMN $name $type")
+                }
+                add("contact_key_chains", "hybridState", "INTEGER NOT NULL DEFAULT 0")
+                add("contact_key_chains", "exchangeFingerprint", "TEXT")
+                add("contact_key_chains", "authenticatedPeerGeneration", "INTEGER")
+                for (name in listOf("acceptanceId", "acceptancePeer")) {
+                    add("pending_friend_requests", name, "TEXT")
+                    db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_pending_friend_requests_$name ON pending_friend_requests($name)")
+                }
+            }
         }
 
         /** Room owns the roster entities; these bounded protocol queues are managed by SQL. */
@@ -1523,7 +1546,7 @@ abstract class SecureLegionDatabase : RoomDatabase() {
             MIGRATION_54_55, MIGRATION_55_56, MIGRATION_56_57, MIGRATION_57_58, MIGRATION_58_59,
             MIGRATION_59_60, MIGRATION_60_61, MIGRATION_61_62, MIGRATION_62_63,
             MIGRATION_63_64, MIGRATION_64_65, MIGRATION_65_66, MIGRATION_66_67,
-            MIGRATION_67_68, MIGRATION_68_69, MIGRATION_69_70
+            MIGRATION_67_68, MIGRATION_68_69, MIGRATION_69_70, MIGRATION_70_71
         )
 
         /**
@@ -1595,6 +1618,7 @@ abstract class SecureLegionDatabase : RoomDatabase() {
          */
         fun clearInstance() {
             synchronized(this) {
+                accountEpoch.value++
                 INSTANCE?.close()
                 INSTANCE = null
                 Log.i(TAG, "Database instance cleared")
@@ -1620,7 +1644,7 @@ abstract class SecureLegionDatabase : RoomDatabase() {
                     DATABASE_NAME
                 )
                     .openHelperFactory(factory)
-                    .addMigrations(*ALL_MIGRATIONS.also { validateMigrationChain(it, 70) })
+                    .addMigrations(*ALL_MIGRATIONS.also { validateMigrationChain(it, 71) })
                     .addCallback(object : RoomDatabase.Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)
@@ -1667,69 +1691,10 @@ abstract class SecureLegionDatabase : RoomDatabase() {
                 })
                 .build()
             } catch (e: Exception) {
-                // If database creation fails (e.g., corrupted file), delete it and try again
-                Log.e(TAG, "Failed to open database, attempting recovery", e)
-
-                if (e.message?.contains("file is not a database") == true ||
-                    e.message?.contains("not a database") == true ||
-                    e.message?.contains("file is encrypted") == true) {
-
-                    Log.w(TAG, "Detected corrupted database file, attempting secure deletion before recreating")
-
-                    // Securely delete corrupted database files
-                    try {
-                        val dbPath = context.getDatabasePath(DATABASE_NAME)
-                        if (dbPath.exists()) {
-                            com.securelegion.utils.SecureWipe.secureDeleteFile(dbPath)
-                            Log.i(TAG, "Securely deleted corrupted database file")
-                        }
-
-                        // Securely delete associated files
-                        val dbJournal = context.getDatabasePath("$DATABASE_NAME-journal")
-                        if (dbJournal.exists()) {
-                            com.securelegion.utils.SecureWipe.secureDeleteFile(dbJournal)
-                        }
-
-                        val dbWal = context.getDatabasePath("$DATABASE_NAME-wal")
-                        if (dbWal.exists()) {
-                            com.securelegion.utils.SecureWipe.secureDeleteFile(dbWal)
-                        }
-
-                        val dbShm = context.getDatabasePath("$DATABASE_NAME-shm")
-                        if (dbShm.exists()) {
-                            com.securelegion.utils.SecureWipe.secureDeleteFile(dbShm)
-                        }
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Secure deletion failed, using simple delete as fallback", e)
-                        // Fallback to simple delete if secure wipe fails
-                        context.getDatabasePath(DATABASE_NAME).delete()
-                        context.getDatabasePath("$DATABASE_NAME-journal").delete()
-                        context.getDatabasePath("$DATABASE_NAME-wal").delete()
-                        context.getDatabasePath("$DATABASE_NAME-shm").delete()
-                    }
-
-                    // Try creating database again
-                    Log.i(TAG, "Attempting to create fresh database")
-                    return Room.databaseBuilder(
-                        context.applicationContext,
-                        SecureLegionDatabase::class.java,
-                        DATABASE_NAME
-                    )
-                        .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                        .addMigrations(*ALL_MIGRATIONS)
-                        .addCallback(object : RoomDatabase.Callback() {
-                            override fun onCreate(db: SupportSQLiteDatabase) {
-                                super.onCreate(db)
-                                createDeviceSyncTables(db)
-                                DeviceChatDeliveryStore.createTables(db)
-                                Log.i(TAG, "Database created after recovery")
-                            }
-                        })
-                        .build()
-                } else {
-                    // Unknown error, rethrow
-                    throw e
-                }
+                // A locked keystore or a wrong passphrase can look like a corrupt file.
+                // Preserve the database, WAL and journal for recovery with the right keys.
+                Log.e(TAG, "Cannot open encrypted database. Stored conversations preserved.")
+                throw e
             }
         }
 
@@ -1738,6 +1703,7 @@ abstract class SecureLegionDatabase : RoomDatabase() {
          */
         fun closeDatabase() {
             synchronized(this) {
+                accountEpoch.value++
                 INSTANCE?.close()
                 INSTANCE = null
                 Log.i(TAG, "Database closed")

@@ -106,6 +106,7 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
         initializeViews()
         setupClickListeners()
         setupRecyclerView()
+        com.securelegion.design.Design(this).thread(this) { messageAdapter.chatTints = it }
         setupMessageListPadding()
         loadMessages()
     }

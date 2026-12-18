@@ -1,107 +1,114 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout
-    xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/welcomeScroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:fitsSystemWindows="true"
-    android:background="@drawable/bg_secure_pattern">
+    android:fillViewport="true"
+    android:scrollbars="none">
 
-    <!-- Decorative Gradient Shape - Top Left -->
-    <View
-        android:layout_width="239dp"
-        android:layout_height="239dp"
-        android:layout_marginStart="-157dp"
-        android:layout_marginTop="100dp"
-        android:background="@drawable/welcome_gradient_shape"
-        android:rotation="-45" />
-
-    <!-- Decorative Gradient Shape - Bottom Right -->
-    <View
-        android:layout_width="239dp"
-        android:layout_height="239dp"
-        android:layout_gravity="bottom|end"
-        android:layout_marginEnd="-150dp"
-        android:background="@drawable/welcome_gradient_shape"
-        android:rotation="135" />
-
-    <ScrollView
+    <LinearLayout
+        android:id="@+id/welcomeBody"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:fillViewport="true"
-        android:scrollbars="none">
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:gravity="center_horizontal"
+        android:paddingHorizontal="24dp"
+        android:paddingVertical="16dp">
 
-        <androidx.constraintlayout.widget.ConstraintLayout
+        <ImageView
+            android:id="@+id/logoImage"
+            android:layout_width="96dp"
+            android:layout_height="96dp"
+            android:padding="17dp"
+            android:src="@drawable/secure_shield"
+            android:contentDescription="Secure" />
+
+        <TextView
+            android:id="@+id/appNameText"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content">
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center"
+            android:text="Private by design."
+            android:textSize="32sp"
+            android:textColor="#FFFFFF"
+            android:fontFamily="@font/space_grotesk_bold" />
 
-            <LinearLayout
-                android:layout_width="0dp"
+        <LinearLayout
+            android:id="@+id/welcomeSamples"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:paddingTop="12dp"
+            android:paddingBottom="22dp" />
+
+        <TextView
+            android:id="@+id/newAccountButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="54dp"
+            android:text="Create account"
+            android:textSize="16sp"
+            android:textColor="#000000"
+            android:fontFamily="@font/space_grotesk_bold"
+            android:gravity="center"
+            android:focusable="true" />
+
+        <TextView
+            android:id="@+id/importText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="54dp"
+            android:layout_marginTop="12dp"
+            android:gravity="center"
+            android:text="Import account"
+            android:textColor="#FFFFFF"
+            android:fontFamily="@font/space_grotesk_bold"
+            android:textSize="16sp"
+            android:focusable="true" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center">
+            <TextView
+                android:id="@+id/welcomeTerms"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:gravity="center_horizontal"
-                android:paddingHorizontal="24dp"
-                android:paddingVertical="16dp"
-                app:layout_constraintWidth_max="480dp"
-                app:layout_constraintTop_toTopOf="parent"
-                app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintEnd_toEndOf="parent">
-
-                <TextView
-                    android:id="@+id/appNameText"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/bracket_label_secure"
-                    android:fontFamily="@font/space_grotesk_bold"
-                    android:textSize="22sp"
-                    android:textColor="#80FFFFFF"
-                    android:letterSpacing="0.4"
-                    android:layout_marginBottom="@dimen/welcome_gap" />
-
-                <ImageView
-                    android:id="@+id/logoImage"
-                    android:layout_width="@dimen/welcome_logo_size"
-                    android:layout_height="@dimen/welcome_logo_size"
-                    android:src="@drawable/secure_logo_new"
-                    android:contentDescription="Secure Legion Logo"
-                    android:layout_marginBottom="@dimen/welcome_gap" />
-
-                <TextView
-                    android:id="@+id/newAccountButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="60dp"
-                    android:text="Create New Account"
-                    android:textSize="16sp"
-                    android:textColor="#000000"
-                    android:fontFamily="@font/space_grotesk_bold"
-                    android:background="@drawable/create_button_bg"
-                    android:gravity="center"
-                    android:clickable="true"
-                    android:focusable="true" />
-
-                <TextView
-                    android:id="@+id/importText"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="@font/poppins_medium"
-                    android:textSize="14sp"
-                    android:clickable="false"
-                    android:layout_marginTop="16dp" />
-
-                <TextView
-                    android:id="@+id/linkExistingDeviceButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="48dp"
-                    android:gravity="center"
-                    android:text="Link to an existing account"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:layout_marginTop="8dp" />
-
-            </LinearLayout>
-        </androidx.constraintlayout.widget.ConstraintLayout>
-    </ScrollView>
-</FrameLayout>
+                android:minHeight="48dp"
+                android:paddingHorizontal="10dp"
+                android:gravity="center"
+                android:text="Terms of Service"
+                android:textColor="#DDFFFFFF"
+                android:textSize="13sp" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="•"
+                android:textColor="#88FFFFFF" />
+            <TextView
+                android:id="@+id/welcomePrivacy"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:paddingHorizontal="10dp"
+                android:gravity="center"
+                android:text="Privacy Policy"
+                android:textColor="#DDFFFFFF"
+                android:textSize="13sp" />
+        </LinearLayout>
+        <TextView
+            android:id="@+id/linkExistingDeviceButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:gravity="center"
+            android:text="Link to an existing account"
+            android:textColor="#DDFFFFFF"
+            android:textSize="13sp"
+            android:focusable="true" />
+    </LinearLayout>
+</ScrollView>

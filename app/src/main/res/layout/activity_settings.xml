@@ -1,1109 +1,1007 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout
-    xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:orientation="vertical"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@color/surface_black">
-
-    <!-- Header -->
+    android:layout_height="wrap_content"
+    android:paddingHorizontal="4dp">
     <LinearLayout
-        android:id="@+id/header"
+        android:id="@+id/premiumFeaturesItem"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:minHeight="62dp"
         android:orientation="horizontal"
+        android:background="@drawable/premium_card_bg"
+        android:paddingStart="18dp"
+        android:paddingEnd="10dp"
+        android:layout_marginBottom="5dp"
         android:gravity="center_vertical"
-        android:background="@color/header_bg"
-        android:paddingStart="20dp"
-        android:paddingEnd="20dp"
-        android:paddingTop="16dp"
-        android:paddingBottom="16dp"
-        android:fitsSystemWindows="true"
-        app:layout_constraintTop_toTopOf="parent">
+        android:clickable="true"
+        android:focusable="true">
 
-        <!-- Back Button -->
+        <ImageView
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:src="@drawable/ic_crown"
+            app:tint="@color/secure_premium_gold"
+            android:layout_marginEnd="16dp" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Premium features"
+                android:textSize="16sp"
+                android:textColor="@color/secure_premium_gold"
+                android:fontFamily="@font/poppins_medium" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Secure Vault and Discreet Mode"
+                android:textSize="13sp"
+                android:textColor="@color/text_muted"
+                android:fontFamily="@font/poppins_regular" />
+        </LinearLayout>
+
+        <ImageView
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:src="@drawable/ic_arrow_forward"
+            app:tint="@color/secure_premium_gold" />
+
+    </LinearLayout>
+
+    <!-- Duress PIN -->
+    <LinearLayout
+        android:id="@+id/duressPinItem"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:orientation="horizontal"
+        android:background="@drawable/settings_box_bg"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:layout_marginBottom="5dp"
+        android:gravity="center_vertical"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
         <FrameLayout
-            android:id="@+id/backButton"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
-            android:background="@drawable/top_icon_bg"
-            android:clickable="true"
-            android:focusable="true">
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/settings_icon_bg"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="16dp">
 
             <ImageView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
                 android:layout_gravity="center"
-                android:src="@drawable/ic_back_arrow"
-                android:contentDescription="Back" />
+                android:src="@drawable/ic_duress_pin"
+                app:tint="@color/settings_icon_tint" />
 
         </FrameLayout>
 
-        <!-- Title -->
         <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Settings"
-            android:textSize="24sp"
-            android:textColor="#FFFFFF"
-            android:fontFamily="@font/space_grotesk_bold"
-            android:gravity="center" />
+            android:text="Duress PIN"
+            android:textSize="16sp"
+            android:textColor="@color/text_settings"
+            android:fontFamily="@font/poppins_medium" />
 
-        <!-- Spacer for alignment -->
-        <View
-            android:layout_width="42dp"
-            android:layout_height="42dp" />
+        <FrameLayout
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/arrow_bg">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_arrow_forward"
+                app:tint="@color/arrow_icon_tint" />
+
+        </FrameLayout>
 
     </LinearLayout>
 
-    <!-- Search Bar -->
+    <!-- Auto-Wipe Data -->
     <LinearLayout
-        android:id="@+id/settingsSearchContainer"
+        android:id="@+id/autoWipeItem"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:minHeight="62dp"
         android:orientation="horizontal"
+        android:background="@drawable/settings_box_bg"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:layout_marginBottom="5dp"
         android:gravity="center_vertical"
-        android:background="@drawable/search_bar_bg"
-        android:layout_marginStart="20dp"
-        android:layout_marginEnd="20dp"
-        android:layout_marginTop="12dp"
-        android:layout_marginBottom="4dp"
-        android:paddingStart="14dp"
-        android:paddingEnd="14dp"
-        android:paddingTop="10dp"
-        android:paddingBottom="10dp"
-        app:layout_constraintTop_toBottomOf="@id/header">
+        android:visibility="gone">
 
-        <ImageView
-            android:layout_width="20dp"
-            android:layout_height="20dp"
-            android:src="@android:drawable/ic_menu_search"
-            app:tint="@color/text_muted"
-            android:contentDescription="Search" />
+        <FrameLayout
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/settings_icon_bg"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="16dp">
 
-        <EditText
-            android:id="@+id/settingsSearchBar"
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_wipe_data"
+                app:tint="@color/settings_icon_tint" />
+
+        </FrameLayout>
+
+        <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:layout_marginStart="10dp"
-            android:background="@android:color/transparent"
-            android:hint="Search Settings"
-            android:textColorHint="@color/text_muted"
-            android:textColor="?attr/colorOnSurface"
-            android:textSize="15sp"
-            android:fontFamily="@font/poppins_regular"
-            android:singleLine="true"
-            android:imeOptions="actionSearch"
-            android:inputType="text" />
+            android:text="Wipe on 10 failed logins"
+            android:textSize="16sp"
+            android:textColor="@color/text_settings"
+            android:fontFamily="@font/poppins_medium" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/autoWipeSwitch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="false"
+            app:thumbTint="@color/input_border"
+            app:trackTint="@color/lock_icon_gray" />
 
     </LinearLayout>
 
-    <!-- Settings List -->
-    <ScrollView
+    <!-- Change Password -->
+    <LinearLayout
+        android:id="@+id/devicePasswordItem"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:fillViewport="false"
-        android:scrollbars="none"
-        app:layout_constraintTop_toBottomOf="@id/settingsSearchContainer"
-        app:layout_constraintBottom_toBottomOf="parent">
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:orientation="horizontal"
+        android:background="@drawable/settings_box_bg"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:layout_marginBottom="5dp"
+        android:gravity="center_vertical"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
 
-        <LinearLayout
-            android:layout_width="match_parent"
+        <FrameLayout
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/settings_icon_bg"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="16dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:src="@android:drawable/ic_lock_idle_lock"
+                app:tint="@color/settings_icon_tint" />
+
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/devicePasswordLabel"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingStart="20dp"
-            android:paddingEnd="20dp"
-            android:paddingTop="16dp"
-            android:paddingBottom="24dp">
-
-            <!-- Premium Features -->
-            <LinearLayout
-                android:id="@+id/premiumFeaturesItem"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:orientation="horizontal"
-                android:background="@drawable/premium_card_bg"
-                android:paddingStart="18dp"
-                android:paddingEnd="10dp"
-                android:layout_marginBottom="12dp"
-                android:gravity="center_vertical"
-                android:clickable="true"
-                android:focusable="true">
-
-                <ImageView
-                    android:layout_width="28dp"
-                    android:layout_height="28dp"
-                    android:src="@drawable/ic_crown"
-                    app:tint="#F59E0B"
-                    android:layout_marginEnd="16dp" />
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Premium Features"
-                        android:textSize="16sp"
-                        android:textColor="#F59E0B"
-                        android:fontFamily="@font/poppins_medium" />
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Coming Soon"
-                        android:textSize="13sp"
-                        android:textColor="@color/text_muted"
-                        android:fontFamily="@font/poppins_regular" />
-                </LinearLayout>
-
-                <ImageView
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
-                    android:src="@drawable/ic_arrow_forward"
-                    app:tint="#F59E0B" />
-
-            </LinearLayout>
-
-            <!-- Duress PIN -->
-            <LinearLayout
-                android:id="@+id/duressPinItem"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:orientation="horizontal"
-                android:background="@drawable/settings_box_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:layout_marginBottom="12dp"
-                android:gravity="center_vertical"
-                android:clickable="true"
-                android:focusable="true"
-                android:visibility="gone">
-
-                <FrameLayout
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/settings_icon_bg"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="16dp">
-
-                    <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_duress_pin"
-                        app:tint="@color/settings_icon_tint" />
-
-                </FrameLayout>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Duress PIN"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_settings"
-                    android:fontFamily="@font/poppins_medium" />
-
-                <FrameLayout
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/arrow_bg">
-
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_arrow_forward"
-                        app:tint="@color/arrow_icon_tint" />
-
-                </FrameLayout>
-
-            </LinearLayout>
-
-            <!-- Auto-Wipe Data -->
-            <LinearLayout
-                android:id="@+id/autoWipeItem"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:orientation="horizontal"
-                android:background="@drawable/settings_box_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:layout_marginBottom="12dp"
-                android:gravity="center_vertical"
-                android:visibility="gone">
-
-                <FrameLayout
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/settings_icon_bg"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="16dp">
-
-                    <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_wipe_data"
-                        app:tint="@color/settings_icon_tint" />
-
-                </FrameLayout>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Wipe on 10 failed logins"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_settings"
-                    android:fontFamily="@font/poppins_medium" />
-
-                <androidx.appcompat.widget.SwitchCompat
-                    android:id="@+id/autoWipeSwitch"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checked="false"
-                    app:thumbTint="@color/input_border"
-                    app:trackTint="@color/lock_icon_gray" />
-
-            </LinearLayout>
-
-            <!-- Change Password -->
-            <LinearLayout
-                android:id="@+id/devicePasswordItem"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:orientation="horizontal"
-                android:background="@drawable/settings_box_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:layout_marginBottom="12dp"
-                android:gravity="center_vertical"
-                android:clickable="true"
-                android:focusable="true"
-                android:visibility="gone">
-
-                <FrameLayout
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/settings_icon_bg"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="16dp">
-
-                    <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@android:drawable/ic_lock_idle_lock"
-                        app:tint="@color/settings_icon_tint" />
-
-                </FrameLayout>
-
-                <TextView
-                    android:id="@+id/devicePasswordLabel"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Change Password"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_settings"
-                    android:fontFamily="@font/poppins_medium" />
-
-                <FrameLayout
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/arrow_bg">
-
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_arrow_forward"
-                        app:tint="@color/arrow_icon_tint" />
-
-                </FrameLayout>
-
-            </LinearLayout>
-
-            <!-- Biometric Unlock -->
-            <LinearLayout
-                android:id="@+id/biometricItem"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:orientation="horizontal"
-                android:background="@drawable/settings_box_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:layout_marginBottom="12dp"
-                android:gravity="center_vertical"
-                android:visibility="gone">
-
-                <FrameLayout
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/settings_icon_bg"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="16dp">
-
-                    <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_fingerprint"
-                        app:tint="@color/settings_icon_tint" />
-
-                </FrameLayout>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Biometric Unlock"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_settings"
-                    android:fontFamily="@font/poppins_medium" />
-
-                <androidx.appcompat.widget.SwitchCompat
-                    android:id="@+id/biometricSwitch"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checked="false"
-                    app:thumbTint="@color/input_border"
-                    app:trackTint="@color/lock_icon_gray" />
-
-            </LinearLayout>
-
-            <!-- Advanced Security -->
-            <LinearLayout
-                android:id="@+id/securityModeItem"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:orientation="horizontal"
-                android:background="@drawable/settings_box_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:layout_marginBottom="12dp"
-                android:gravity="center_vertical"
-                android:clickable="true"
-                android:focusable="true">
-
-                <FrameLayout
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/settings_icon_bg"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="16dp">
-
-                    <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_advanced_security"
-                        app:tint="@color/settings_icon_tint" />
-
-                </FrameLayout>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Security"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_settings"
-                    android:fontFamily="@font/poppins_medium" />
-
-                <FrameLayout
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/arrow_bg">
-
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_arrow_forward"
-                        app:tint="@color/arrow_icon_tint" />
-
-                </FrameLayout>
-
-            </LinearLayout>
-
-            <!-- Network (Tor Health + on/off toggle) -->
-            <LinearLayout
-                android:id="@+id/torHealthItem"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:orientation="horizontal"
-                android:background="@drawable/settings_box_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:layout_marginBottom="12dp"
-                android:gravity="center_vertical"
-                android:clickable="true"
-                android:focusable="true">
-
-                <FrameLayout
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/settings_icon_bg"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="16dp">
-
-                    <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_tor"
-                        app:tint="@color/settings_icon_tint" />
-
-                </FrameLayout>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Network"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_settings"
-                    android:fontFamily="@font/poppins_medium" />
-
-                <FrameLayout
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/arrow_bg">
-
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_arrow_forward"
-                        app:tint="@color/arrow_icon_tint" />
-
-                </FrameLayout>
-
-            </LinearLayout>
-
-            <!-- QR Code Settings -->
-            <LinearLayout
-                android:id="@+id/qrSettingsItem"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:orientation="horizontal"
-                android:background="@drawable/settings_box_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:layout_marginBottom="12dp"
-                android:gravity="center_vertical"
-                android:clickable="true"
-                android:focusable="true"
-                android:visibility="gone">
-
-                <FrameLayout
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/settings_icon_bg"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="16dp">
-
-                    <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_qr_code"
-                        app:tint="@color/settings_icon_tint" />
-
-                </FrameLayout>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="QR Code Settings"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_settings"
-                    android:fontFamily="@font/poppins_medium" />
-
-                <FrameLayout
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/arrow_bg">
-
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_arrow_forward"
-                        app:tint="@color/arrow_icon_tint" />
-
-                </FrameLayout>
-
-            </LinearLayout>
-
-            <!-- Devices -->
-            <LinearLayout
-                android:id="@+id/devicesItem"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:orientation="horizontal"
-                android:background="@drawable/settings_box_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:layout_marginBottom="12dp"
-                android:gravity="center_vertical"
-                android:clickable="true"
-                android:focusable="true">
-
-                <FrameLayout
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/settings_icon_bg"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="16dp">
-
-                    <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_laptop"
-                        app:tint="@color/settings_icon_tint" />
-
-                </FrameLayout>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Devices"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_settings"
-                    android:fontFamily="@font/poppins_medium" />
-
-                <FrameLayout
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/arrow_bg">
-
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_arrow_forward"
-                        app:tint="@color/arrow_icon_tint" />
-
-                </FrameLayout>
-
-            </LinearLayout>
-
-            <!-- Notification -->
-            <LinearLayout
-                android:id="@+id/notificationsItem"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:orientation="horizontal"
-                android:background="@drawable/settings_box_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:layout_marginBottom="12dp"
-                android:gravity="center_vertical"
-                android:clickable="true"
-                android:focusable="true">
-
-                <FrameLayout
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/settings_icon_bg"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="16dp">
-
-                    <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_notification_bell"
-                        app:tint="@color/settings_icon_tint" />
-
-                </FrameLayout>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Notification"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_settings"
-                    android:fontFamily="@font/poppins_medium" />
-
-                <FrameLayout
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/arrow_bg">
-
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_arrow_forward"
-                        app:tint="@color/arrow_icon_tint" />
-
-                </FrameLayout>
-
-            </LinearLayout>
-
-            <!-- Appearance -->
-            <LinearLayout
-                android:id="@+id/appearanceItem"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:orientation="horizontal"
-                android:background="@drawable/settings_box_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:layout_marginBottom="12dp"
-                android:gravity="center_vertical"
-                android:clickable="true"
-                android:focusable="true">
-
-                <FrameLayout
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/settings_icon_bg"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="16dp">
-
-                    <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@android:drawable/ic_menu_manage"
-                        app:tint="@color/settings_icon_tint" />
-
-                </FrameLayout>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Appearance"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_settings"
-                    android:fontFamily="@font/poppins_medium" />
-
-                <FrameLayout
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/arrow_bg">
-
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_arrow_forward"
-                        app:tint="@color/arrow_icon_tint" />
-
-                </FrameLayout>
-
-            </LinearLayout>
-
-            <!-- Tor Mode (VPN) -->
-            <LinearLayout
-                android:id="@+id/torModeItem"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:orientation="horizontal"
-                android:background="@drawable/settings_box_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:layout_marginBottom="12dp"
-                android:gravity="center_vertical">
-
-                <FrameLayout
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/settings_icon_bg"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="16dp">
-
-                    <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_onion"
-                        app:tint="@color/settings_icon_tint" />
-
-                </FrameLayout>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Tor VPN"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_settings"
-                    android:fontFamily="@font/poppins_medium" />
-
-                <androidx.appcompat.widget.SwitchCompat
-                    android:id="@+id/torModeSwitch"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checked="false"
-                    app:thumbTint="@color/input_border"
-                    app:trackTint="@color/lock_icon_gray" />
-
-            </LinearLayout>
-
-            <!-- About -->
-            <LinearLayout
-                android:id="@+id/aboutItem"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:orientation="horizontal"
-                android:background="@drawable/settings_box_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:layout_marginBottom="12dp"
-                android:gravity="center_vertical"
-                android:clickable="true"
-                android:focusable="true">
-
-                <FrameLayout
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/settings_icon_bg"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="16dp">
-
-                    <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_about_info"
-                        app:tint="@color/settings_icon_tint" />
-
-                </FrameLayout>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="About"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_settings"
-                    android:fontFamily="@font/poppins_medium" />
-
-                <FrameLayout
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/arrow_bg">
-
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_arrow_forward"
-                        app:tint="@color/arrow_icon_tint" />
-
-                </FrameLayout>
-
-            </LinearLayout>
-
-            <!-- Help -->
-            <LinearLayout
-                android:id="@+id/helpItem"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:orientation="horizontal"
-                android:background="@drawable/settings_box_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:layout_marginBottom="12dp"
-                android:gravity="center_vertical"
-                android:clickable="true"
-                android:focusable="true">
-
-                <FrameLayout
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/settings_icon_bg"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="16dp">
-
-                    <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@android:drawable/ic_menu_help"
-                        app:tint="@color/settings_icon_tint" />
-
-                </FrameLayout>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Help"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_settings"
-                    android:fontFamily="@font/poppins_medium" />
-
-                <FrameLayout
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/arrow_bg">
-
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_arrow_forward"
-                        app:tint="@color/arrow_icon_tint" />
-
-                </FrameLayout>
-
-            </LinearLayout>
-
-            <!-- Delete Account -->
-            <LinearLayout
-                android:id="@+id/wipeAccountButton"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:orientation="horizontal"
-                android:background="@drawable/settings_box_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:layout_marginBottom="12dp"
-                android:gravity="center_vertical"
-                android:clickable="true"
-                android:focusable="true">
-
-                <FrameLayout
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/settings_icon_bg"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="16dp">
-
-                    <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_delete_account"
-                        app:tint="@color/settings_icon_tint" />
-
-                </FrameLayout>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Delete Account"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_settings"
-                    android:fontFamily="@font/poppins_medium" />
-
-                <FrameLayout
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/arrow_bg">
-
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_arrow_forward"
-                        app:tint="@color/arrow_icon_tint" />
-
-                </FrameLayout>
-
-            </LinearLayout>
-
-            <!-- Bridge (hidden until bridge support is ready) -->
-            <LinearLayout
-                android:id="@+id/bridgeItem"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:visibility="gone"
-                android:orientation="horizontal"
-                android:background="@drawable/settings_box_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:layout_marginBottom="12dp"
-                android:gravity="center_vertical"
-                android:clickable="true"
-                android:focusable="true">
-
-                <FrameLayout
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/settings_icon_bg"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="16dp">
-
-                    <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_bridge"
-                        app:tint="@color/settings_icon_tint" />
-
-                </FrameLayout>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Bridge"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_settings"
-                    android:fontFamily="@font/poppins_medium" />
-
-                <FrameLayout
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/arrow_bg">
-
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_arrow_forward"
-                        app:tint="@color/arrow_icon_tint" />
-
-                </FrameLayout>
-
-            </LinearLayout>
-
-            <!-- Communication Mode (hidden until Meshtastic integration is ready) -->
-            <LinearLayout
-                android:id="@+id/communicationModeItem"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:orientation="horizontal"
-                android:background="@drawable/settings_box_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:layout_marginBottom="12dp"
-                android:gravity="center_vertical"
-                android:clickable="true"
-                android:focusable="true"
-                android:visibility="gone">
-
-                <FrameLayout
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/settings_icon_bg"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="16dp">
-
-                    <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_mesh"
-                        app:tint="@color/settings_icon_tint" />
-
-                </FrameLayout>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Communication Mode"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_settings"
-                    android:fontFamily="@font/poppins_medium" />
-
-                <FrameLayout
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/arrow_bg">
-
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_arrow_forward"
-                        app:tint="@color/arrow_icon_tint" />
-
-                </FrameLayout>
-
-            </LinearLayout>
-
-            <!-- Developer -->
-            <LinearLayout
-                android:id="@+id/developerItem"
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:orientation="horizontal"
-                android:background="@drawable/settings_box_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:gravity="center_vertical"
-                android:clickable="true"
-                android:focusable="true">
-
-                <FrameLayout
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/settings_icon_bg"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="16dp">
-
-                    <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@android:drawable/ic_menu_manage"
-                        app:tint="@color/settings_icon_tint" />
-
-                </FrameLayout>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Developer"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_settings"
-                    android:fontFamily="@font/poppins_medium" />
-
-                <FrameLayout
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/arrow_bg">
-
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_arrow_forward"
-                        app:tint="@color/arrow_icon_tint" />
-
-                </FrameLayout>
-
-            </LinearLayout>
-
-        </LinearLayout>
-
-    </ScrollView>
-
-    <!-- Bottom Navigation removed - settings uses back button -->
-
-</androidx.constraintlayout.widget.ConstraintLayout>
+            android:layout_weight="1"
+            android:text="Change Password"
+            android:textSize="16sp"
+            android:textColor="@color/text_settings"
+            android:fontFamily="@font/poppins_medium" />
+
+        <FrameLayout
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/arrow_bg">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_arrow_forward"
+                app:tint="@color/arrow_icon_tint" />
+
+        </FrameLayout>
+
+    </LinearLayout>
+
+    <!-- Biometric Unlock -->
+    <LinearLayout
+        android:id="@+id/biometricItem"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:orientation="horizontal"
+        android:background="@drawable/settings_box_bg"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:layout_marginBottom="5dp"
+        android:gravity="center_vertical"
+        android:visibility="gone">
+
+        <FrameLayout
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/settings_icon_bg"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="16dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_fingerprint"
+                app:tint="@color/settings_icon_tint" />
+
+        </FrameLayout>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Biometric Unlock"
+            android:textSize="16sp"
+            android:textColor="@color/text_settings"
+            android:fontFamily="@font/poppins_medium" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/biometricSwitch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="false"
+            app:thumbTint="@color/input_border"
+            app:trackTint="@color/lock_icon_gray" />
+
+    </LinearLayout>
+
+    <!-- Advanced Security -->
+    <LinearLayout
+        android:id="@+id/securityModeItem"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:orientation="horizontal"
+        android:background="@drawable/settings_box_bg"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:layout_marginBottom="5dp"
+        android:gravity="center_vertical"
+        android:clickable="true"
+        android:focusable="true">
+
+        <FrameLayout
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/settings_icon_bg"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="16dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_advanced_security"
+                app:tint="@color/settings_icon_tint" />
+
+        </FrameLayout>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Security"
+            android:textSize="16sp"
+            android:textColor="@color/text_settings"
+            android:fontFamily="@font/poppins_medium" />
+
+        <FrameLayout
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/arrow_bg">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_arrow_forward"
+                app:tint="@color/arrow_icon_tint" />
+
+        </FrameLayout>
+
+    </LinearLayout>
+
+    <!-- Network (Tor Health + on/off toggle) -->
+    <LinearLayout
+        android:id="@+id/torHealthItem"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:orientation="horizontal"
+        android:background="@drawable/settings_box_bg"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:layout_marginBottom="5dp"
+        android:gravity="center_vertical"
+        android:clickable="true"
+        android:focusable="true">
+
+        <FrameLayout
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/settings_icon_bg"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="16dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_tor"
+                app:tint="@color/settings_icon_tint" />
+
+        </FrameLayout>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Network"
+            android:textSize="16sp"
+            android:textColor="@color/text_settings"
+            android:fontFamily="@font/poppins_medium" />
+
+        <FrameLayout
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/arrow_bg">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_arrow_forward"
+                app:tint="@color/arrow_icon_tint" />
+
+        </FrameLayout>
+
+    </LinearLayout>
+
+    <!-- QR Code Settings -->
+    <LinearLayout
+        android:id="@+id/qrSettingsItem"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:orientation="horizontal"
+        android:background="@drawable/settings_box_bg"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:layout_marginBottom="5dp"
+        android:gravity="center_vertical"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <FrameLayout
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/settings_icon_bg"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="16dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_qr_code"
+                app:tint="@color/settings_icon_tint" />
+
+        </FrameLayout>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="QR Code Settings"
+            android:textSize="16sp"
+            android:textColor="@color/text_settings"
+            android:fontFamily="@font/poppins_medium" />
+
+        <FrameLayout
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/arrow_bg">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_arrow_forward"
+                app:tint="@color/arrow_icon_tint" />
+
+        </FrameLayout>
+
+    </LinearLayout>
+
+    <!-- Devices -->
+    <LinearLayout
+        android:id="@+id/devicesItem"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:orientation="horizontal"
+        android:background="@drawable/settings_box_bg"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:layout_marginBottom="5dp"
+        android:gravity="center_vertical"
+        android:clickable="true"
+        android:focusable="true">
+
+        <FrameLayout
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/settings_icon_bg"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="16dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_laptop"
+                app:tint="@color/settings_icon_tint" />
+
+        </FrameLayout>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Devices"
+            android:textSize="16sp"
+            android:textColor="@color/text_settings"
+            android:fontFamily="@font/poppins_medium" />
+
+        <FrameLayout
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/arrow_bg">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_arrow_forward"
+                app:tint="@color/arrow_icon_tint" />
+
+        </FrameLayout>
+
+    </LinearLayout>
+
+    <!-- Notification -->
+    <LinearLayout
+        android:id="@+id/notificationsItem"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:orientation="horizontal"
+        android:background="@drawable/settings_box_bg"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:layout_marginBottom="5dp"
+        android:gravity="center_vertical"
+        android:clickable="true"
+        android:focusable="true">
+
+        <FrameLayout
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/settings_icon_bg"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="16dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_notification_bell"
+                app:tint="@color/settings_icon_tint" />
+
+        </FrameLayout>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Notifications"
+            android:textSize="16sp"
+            android:textColor="@color/text_settings"
+            android:fontFamily="@font/poppins_medium" />
+
+        <FrameLayout
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/arrow_bg">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_arrow_forward"
+                app:tint="@color/arrow_icon_tint" />
+
+        </FrameLayout>
+
+    </LinearLayout>
+
+    <!-- Appearance -->
+    <LinearLayout
+        android:id="@+id/appearanceItem"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:orientation="horizontal"
+        android:background="@drawable/settings_box_bg"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:layout_marginBottom="5dp"
+        android:gravity="center_vertical"
+        android:clickable="true"
+        android:focusable="true">
+
+        <FrameLayout
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/settings_icon_bg"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="16dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:src="@android:drawable/ic_menu_manage"
+                app:tint="@color/settings_icon_tint" />
+
+        </FrameLayout>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Appearance"
+            android:textSize="16sp"
+            android:textColor="@color/text_settings"
+            android:fontFamily="@font/poppins_medium" />
+
+        <FrameLayout
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/arrow_bg">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_arrow_forward"
+                app:tint="@color/arrow_icon_tint" />
+
+        </FrameLayout>
+
+    </LinearLayout>
+
+    <!-- Tor Mode (VPN) -->
+    <LinearLayout
+        android:id="@+id/torModeItem"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:orientation="horizontal"
+        android:background="@drawable/settings_box_bg"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:layout_marginBottom="5dp"
+        android:gravity="center_vertical">
+
+        <FrameLayout
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/settings_icon_bg"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="16dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_onion"
+                app:tint="@color/settings_icon_tint" />
+
+        </FrameLayout>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Tor VPN"
+            android:textSize="16sp"
+            android:textColor="@color/text_settings"
+            android:fontFamily="@font/poppins_medium" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/torModeSwitch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="false"
+            app:thumbTint="@color/input_border"
+            app:trackTint="@color/lock_icon_gray" />
+
+    </LinearLayout>
+
+    <!-- About -->
+    <LinearLayout
+        android:id="@+id/aboutItem"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:orientation="horizontal"
+        android:background="@drawable/settings_box_bg"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:layout_marginBottom="5dp"
+        android:gravity="center_vertical"
+        android:clickable="true"
+        android:focusable="true">
+
+        <FrameLayout
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/settings_icon_bg"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="16dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_about_info"
+                app:tint="@color/settings_icon_tint" />
+
+        </FrameLayout>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="About"
+            android:textSize="16sp"
+            android:textColor="@color/text_settings"
+            android:fontFamily="@font/poppins_medium" />
+
+        <FrameLayout
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/arrow_bg">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_arrow_forward"
+                app:tint="@color/arrow_icon_tint" />
+
+        </FrameLayout>
+
+    </LinearLayout>
+
+    <!-- Help -->
+    <LinearLayout
+        android:id="@+id/helpItem"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:orientation="horizontal"
+        android:background="@drawable/settings_box_bg"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:layout_marginBottom="5dp"
+        android:gravity="center_vertical"
+        android:clickable="true"
+        android:focusable="true">
+
+        <FrameLayout
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/settings_icon_bg"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="16dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:src="@android:drawable/ic_menu_help"
+                app:tint="@color/settings_icon_tint" />
+
+        </FrameLayout>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Help"
+            android:textSize="16sp"
+            android:textColor="@color/text_settings"
+            android:fontFamily="@font/poppins_medium" />
+
+        <FrameLayout
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/arrow_bg">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_arrow_forward"
+                app:tint="@color/arrow_icon_tint" />
+
+        </FrameLayout>
+
+    </LinearLayout>
+
+    <!-- Delete Account -->
+    <LinearLayout
+        android:id="@+id/wipeAccountButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:orientation="horizontal"
+        android:background="@drawable/settings_box_bg"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:layout_marginBottom="5dp"
+        android:gravity="center_vertical"
+        android:clickable="true"
+        android:focusable="true">
+
+        <FrameLayout
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/settings_icon_bg"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="16dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_delete_account"
+                app:tint="@color/settings_icon_tint" />
+
+        </FrameLayout>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Delete Account"
+            android:textSize="16sp"
+            android:textColor="@color/text_settings"
+            android:fontFamily="@font/poppins_medium" />
+
+        <FrameLayout
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/arrow_bg">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_arrow_forward"
+                app:tint="@color/arrow_icon_tint" />
+
+        </FrameLayout>
+
+    </LinearLayout>
+
+    <!-- Bridge (hidden until bridge support is ready) -->
+    <LinearLayout
+        android:id="@+id/bridgeItem"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:visibility="gone"
+        android:orientation="horizontal"
+        android:background="@drawable/settings_box_bg"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:layout_marginBottom="5dp"
+        android:gravity="center_vertical"
+        android:clickable="true"
+        android:focusable="true">
+
+        <FrameLayout
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/settings_icon_bg"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="16dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_bridge"
+                app:tint="@color/settings_icon_tint" />
+
+        </FrameLayout>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Bridge"
+            android:textSize="16sp"
+            android:textColor="@color/text_settings"
+            android:fontFamily="@font/poppins_medium" />
+
+        <FrameLayout
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/arrow_bg">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_arrow_forward"
+                app:tint="@color/arrow_icon_tint" />
+
+        </FrameLayout>
+
+    </LinearLayout>
+
+    <!-- Communication Mode (hidden until Meshtastic integration is ready) -->
+    <LinearLayout
+        android:id="@+id/communicationModeItem"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:orientation="horizontal"
+        android:background="@drawable/settings_box_bg"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:layout_marginBottom="5dp"
+        android:gravity="center_vertical"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <FrameLayout
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/settings_icon_bg"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="16dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_mesh"
+                app:tint="@color/settings_icon_tint" />
+
+        </FrameLayout>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Communication Mode"
+            android:textSize="16sp"
+            android:textColor="@color/text_settings"
+            android:fontFamily="@font/poppins_medium" />
+
+        <FrameLayout
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/arrow_bg">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_arrow_forward"
+                app:tint="@color/arrow_icon_tint" />
+
+        </FrameLayout>
+
+    </LinearLayout>
+
+    <!-- Developer -->
+    <LinearLayout
+        android:id="@+id/developerItem"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:orientation="horizontal"
+        android:background="@drawable/settings_box_bg"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:gravity="center_vertical"
+        android:clickable="true"
+        android:focusable="true">
+
+        <FrameLayout
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/settings_icon_bg"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="16dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:src="@android:drawable/ic_menu_manage"
+                app:tint="@color/settings_icon_tint" />
+
+        </FrameLayout>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Developer"
+            android:textSize="16sp"
+            android:textColor="@color/text_settings"
+            android:fontFamily="@font/poppins_medium" />
+
+        <FrameLayout
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/arrow_bg">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_arrow_forward"
+                app:tint="@color/arrow_icon_tint" />
+
+        </FrameLayout>
+
+    </LinearLayout>
+
+</LinearLayout>

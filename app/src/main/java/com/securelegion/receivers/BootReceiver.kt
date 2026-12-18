@@ -1,5 +1,6 @@
 package com.securelegion.receivers
 
+import com.securelegion.privacy.Discreet
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -145,6 +146,6 @@ class BootReceiver : BroadcastReceiver() {
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
 
-        notificationManager.notify(SignInNotification.BOOT_ID, notification)
+        if (!Discreet.handled(context,false)) notificationManager.notify(SignInNotification.BOOT_ID, notification)
     }
 }

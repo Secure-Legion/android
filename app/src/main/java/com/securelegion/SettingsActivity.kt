@@ -7,6 +7,13 @@ import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.FrameLayout
+import com.securelegion.design.*
+import androidx.core.view.children
+import androidx.core.view.descendants
+import androidx.core.widget.doAfterTextChanged
 import android.widget.RadioButton
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,15 +49,69 @@ class SettingsActivity : BaseActivity() {
         }
     }
 
+    private var palette: String? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_settings)
+        val design = Design(this)
+        palette = design.palette
+        val (body,hero) = design.section(this,"Settings",R.drawable.secure_shield)
+        val search = EditText(this).apply {
+            hint = "Search settings"
+            background = design.shape(0x22777777,28)
+            setTextColor(design.onContour)
+            setHintTextColor(androidx.core.graphics.ColorUtils.setAlphaComponent(design.onContour,190))
+            textSize = 15f
+            minHeight = design.d(48)
+            isSingleLine = true
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            setPadding(design.d(18),0,design.d(18),0)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(android.R.drawable.ic_menu_search,0,0,0)
+            compoundDrawablesRelative[0]?.mutate()?.setTint(design.onContour)
+            compoundDrawablePadding = design.d(8)
+        }
+        hero.line(search,14)
+        val rows = layoutInflater.inflate(R.layout.activity_settings,body,false) as LinearLayout
+        body.line(rows,16)
 
         biometricHelper = BiometricAuthHelper(this)
 
         setupBottomNavigation()
         setupClickListeners()
         setupTorModeToggle()
+        // Capture availability only after the flavor and device checks have run.
+        val available = rows.children.filterIsInstance<LinearLayout>().filter { it.visibility == View.VISIBLE }.toList()
+        for (row in available) with(design) {
+            if (row.id == R.id.premiumFeaturesItem) {
+                row.background = ContourPanel(design,24,1)
+                row.minimumHeight = d(78)
+                row.descendants.filterIsInstance<TextView>().forEach { it.setTextColor(android.graphics.Color.WHITE) }
+                val crown = row.getChildAt(0) as ImageView
+                crown.background = shape(accent,16)
+                crown.setColorFilter(android.graphics.Color.BLACK)
+                crown.setPadding(d(9),d(9),d(9),d(9))
+                crown.layoutParams = crown.layoutParams.apply { width = d(42); height = d(42) }
+            } else if (row.id != R.id.wipeAccountButton) {
+                row.background = shape(panel,20)
+                val frames = row.children.filterIsInstance<FrameLayout>().toList()
+                frames.firstOrNull()?.let { icon ->
+                    icon.background = shape(0x16777777,14)
+                    icon.layoutParams = icon.layoutParams.apply { width = d(36); height = d(36) }
+                    (icon.getChildAt(0) as? ImageView)?.setColorFilter(highlight)
+                }
+                if (frames.size > 1) frames.last().background = null
+            }
+        }
+        val empty = design.text("No matching settings",15,false,design.muted).apply { visibility = View.GONE }
+        body.line(empty)
+        search.doAfterTextChanged { value ->
+            val query = value.toString().trim()
+            for (row in available) {
+                val match = row.descendants.filterIsInstance<TextView>().any { it.text.contains(query,ignoreCase = true) }
+                row.visibility = if (query.isEmpty() || match) View.VISIBLE else View.GONE
+            }
+            empty.visibility = if (available.any { it.visibility == View.VISIBLE }) View.GONE else View.VISIBLE
+        }
         // setupAutoWipeToggle() and setupBiometricToggle() moved to SecurityModeActivity
     }
 
@@ -198,6 +259,10 @@ class SettingsActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (palette != Design.readPalette(this)) {
+            recreate()
+            return
+        }
         // Refresh biometric toggle state when returning to settings
         refreshBiometricToggle()
         updatePasswordLabel()

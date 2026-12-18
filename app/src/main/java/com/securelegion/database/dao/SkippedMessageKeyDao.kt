@@ -32,6 +32,16 @@ interface SkippedMessageKeyDao {
     @Query("SELECT * FROM skipped_message_keys WHERE contactId = :contactId AND sequence = :sequence")
     suspend fun getKey(contactId: Long, sequence: Long): SkippedMessageKey?
 
+    @Query("""SELECT * FROM skipped_message_keys WHERE contactId = :contactId AND sequence = :sequence
+        AND id IN (:bound, :legacy) ORDER BY id = :bound DESC LIMIT 1""")
+    suspend fun findForChain(contactId: Long, sequence: Long, bound: String, legacy: String): SkippedMessageKey?
+
+    suspend fun getForChain(chain: com.securelegion.database.entities.ContactKeyChain, sequence: Long) =
+        findForChain(chain.contactId, sequence, SkippedMessageKey.idFor(chain, sequence), "${chain.contactId}_$sequence")
+
+    @Query("DELETE FROM skipped_message_keys WHERE id = :id AND messageKey = :key")
+    suspend fun consume(id: String, key: ByteArray): Int
+
     /**
      * Delete specific skipped message key after successful decryption
      * Keys should be deleted immediately after use

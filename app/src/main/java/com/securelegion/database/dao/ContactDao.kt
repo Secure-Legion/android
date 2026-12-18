@@ -50,6 +50,10 @@ interface ContactDao {
     @Query("SELECT * FROM contacts WHERE solanaAddress = :solanaAddress")
     suspend fun getContactBySolanaAddress(solanaAddress: String): Contact?
 
+    @Query("""SELECT * FROM contacts WHERE x25519PublicKeyBase64=:x OR publicKeyBase64=:ed
+        OR solanaAddress=:address OR friendRequestOnion=:friend OR messagingOnion=:messaging""")
+    suspend fun setupPins(x: String, ed: String, address: String, friend: String, messaging: String): List<Contact>
+
     /**
      * Get contact by Tor onion address (checks both friend-request and messaging onions)
      */

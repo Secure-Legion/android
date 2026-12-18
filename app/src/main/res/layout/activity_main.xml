@@ -8,213 +8,74 @@
     android:background="@color/surface_black"
     tools:context=".MainActivity">
 
-    <!-- Header -->
     <LinearLayout
-        android:id="@+id/headerContainer"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:background="@color/header_bg"
-        app:layout_constraintTop_toTopOf="parent">
-
-        <!-- Title Row with Tor Status Dot -->
-        <LinearLayout
-            android:id="@+id/headerTitleRow"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:paddingStart="20dp"
-            android:paddingEnd="20dp"
-            android:paddingTop="12dp"
-            android:paddingBottom="8dp">
-
-            <TextView
-                android:id="@+id/headerTitle"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Chats"
-                android:textSize="34sp"
-                android:textColor="#FFFFFF"
-                android:fontFamily="@font/space_grotesk_bold" />
-
-            <!-- Tor Status Pill -->
-            <LinearLayout
-                android:id="@+id/torStatusPill"
-                android:layout_width="wrap_content"
-                android:layout_height="32dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:background="@drawable/status_pill_bg"
-                android:paddingStart="10dp"
-                android:paddingEnd="12dp"
-                android:clickable="true"
-                android:focusable="true">
-
-                <View
-                    android:id="@+id/torStatusDot"
-                    android:layout_width="8dp"
-                    android:layout_height="8dp"
-                    android:background="@drawable/status_dot_red" />
-
-                <TextView
-                    android:id="@+id/torStatusText"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:text="Disconnected"
-                    android:textSize="12sp"
-                    android:textColor="@color/status_pill_text"
-                    android:fontFamily="@font/poppins_medium" />
-
+        android:id="@+id/headerContainer" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:background="@color/header_bg" app:layout_constraintTop_toTopOf="parent">
+        <LinearLayout android:id="@+id/headerTitleRow" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingHorizontal="14dp" android:paddingVertical="6dp" android:gravity="center_vertical">
+            <ImageView android:id="@+id/homeShield" android:layout_width="40dp" android:layout_height="40dp"
+                android:layout_marginStart="4dp" android:padding="7dp" android:background="@drawable/secure_tile" android:src="@drawable/secure_shield" />
+            <ImageButton android:id="@+id/peopleBack" android:layout_width="48dp" android:layout_height="48dp"
+                android:padding="13dp" android:scaleType="fitCenter" android:src="@drawable/ic_back_arrow"
+                android:contentDescription="Back" app:tint="#FFFFFF" android:background="?attr/selectableItemBackgroundBorderless" android:visibility="gone" />
+            <ImageButton android:id="@+id/peopleSearch" android:layout_width="48dp" android:layout_height="48dp"
+                android:layout_marginStart="10dp" android:padding="13dp" android:scaleType="fitCenter" android:src="@drawable/ic_search"
+                android:contentDescription="Search contacts" app:tint="#FFFFFF" android:background="?attr/selectableItemBackgroundBorderless" android:visibility="gone" />
+            <TextView android:id="@+id/headerTitle" android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:text="Secure" android:textColor="#FFFFFF" android:maxLines="1" android:ellipsize="end"
+                android:paddingStart="8dp" android:fontFamily="@font/space_grotesk_bold" android:textSize="25sp" />
+            <LinearLayout android:id="@+id/torStatusPill" android:layout_width="wrap_content" android:layout_height="48dp"
+                android:gravity="center_vertical" android:focusable="true" android:paddingHorizontal="11dp" android:background="@drawable/secure_dot_button">
+                <View android:id="@+id/torStatusDot" android:layout_width="7dp" android:layout_height="7dp" android:background="@drawable/status_dot_red"/>
+                <TextView android:id="@+id/torStatusText" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp" android:text="Connecting" android:textSize="12sp" android:textColor="#FFFFFF" android:fontFamily="@font/poppins_medium"/>
             </LinearLayout>
-
-            <!-- Keep hidden ImageView for backward compatibility -->
-            <ImageView
-                android:id="@+id/torStatusIcon"
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:visibility="gone" />
-
-        </LinearLayout>
-
-        <!-- Search Bar + Compose Button Row -->
-        <LinearLayout
-            android:id="@+id/searchRowContainer"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:paddingStart="20dp"
-            android:paddingEnd="20dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="12dp">
-
-            <!-- Search Bar -->
-            <LinearLayout
-                android:id="@+id/searchBarContainer"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:background="@drawable/search_bar_bg"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:paddingTop="10dp"
-                android:paddingBottom="10dp">
-
-                <ImageView
-                    android:id="@+id/searchIcon"
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:src="@android:drawable/ic_menu_search"
-                    app:tint="@color/text_muted"
-                    android:contentDescription="Search" />
-
-                <EditText
-                    android:id="@+id/searchBar"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginStart="10dp"
-                    android:background="@android:color/transparent"
-                    android:hint="Search"
-                    android:textColorHint="@color/lock_password_hint"
-                    android:textColor="?attr/colorOnSurface"
-                    android:textSize="16sp"
-                    android:fontFamily="@font/poppins_regular"
-                    android:inputType="text"
-                    android:maxLines="1" />
-
-            </LinearLayout>
-
-            <!-- Spacer where compose button used to be (moved to floating FAB) -->
-            <View
-                android:layout_width="0dp"
-                android:layout_height="0dp" />
-
-        </LinearLayout>
-
-        <!-- Tab Pills: Messages / Groups (white bg in light mode) -->
-        <LinearLayout
-            android:id="@+id/tabsContainer"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:background="@color/surface_black"
-            android:paddingStart="20dp"
-            android:paddingEnd="20dp"
-            android:paddingTop="14dp"
-            android:paddingBottom="10dp">
-
-            <TextView
-                android:id="@+id/tabMessages"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Messages"
-                android:textSize="13sp"
-                android:textColor="@color/tab_pill_active_text"
-                android:fontFamily="@font/poppins_medium"
-                android:clickable="true"
-                android:focusable="true"
-                android:background="@drawable/tab_pill_active_bg"
-                android:paddingStart="18dp"
-                android:paddingEnd="18dp"
-                android:paddingTop="8dp"
-                android:paddingBottom="8dp"
-                android:layout_marginEnd="10dp" />
-
-            <FrameLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:clipChildren="false">
-
-                <TextView
-                    android:id="@+id/tabGroups"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Groups"
-                    android:textSize="13sp"
-                    android:textColor="?attr/colorOnSurfaceVariant"
-                    android:fontFamily="@font/poppins_medium"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:background="@drawable/tab_pill_bg"
-                    android:paddingStart="18dp"
-                    android:paddingEnd="18dp"
-                    android:paddingTop="8dp"
-                    android:paddingBottom="8dp" />
-
-                <TextView
-                    android:id="@+id/groupsBadge"
-                    android:layout_width="18dp"
-                    android:layout_height="18dp"
-                    android:layout_gravity="top|end"
-                    android:layout_marginTop="-4dp"
-                    android:layout_marginEnd="-4dp"
-                    android:background="@drawable/badge_bg"
-                    android:gravity="center"
-                    android:textSize="10sp"
-                    android:textStyle="bold"
-                    android:textColor="@color/text_primary"
-                    android:visibility="gone" />
-
+            <ImageButton android:id="@+id/homeSettings" android:layout_width="48dp" android:layout_height="48dp"
+                android:padding="13dp" android:scaleType="fitCenter" android:src="@drawable/ic_settings_cog"
+                android:contentDescription="Settings" app:tint="#FFFFFF" android:background="?attr/selectableItemBackgroundBorderless"  />
+            <ImageButton android:id="@+id/peopleMode" android:layout_width="48dp" android:layout_height="48dp"
+                android:padding="13dp" android:scaleType="fitCenter" android:src="@drawable/ic_nav_contacts"
+                android:contentDescription="Switch contact layout" app:tint="#FFFFFF" android:background="?attr/selectableItemBackgroundBorderless" android:visibility="gone" />
+            <FrameLayout android:id="@+id/requestsBell" android:visibility="gone" android:layout_width="52dp" android:layout_height="52dp"
+                android:contentDescription="Friend requests" android:focusable="true" android:background="?attr/selectableItemBackgroundBorderless">
+                <ImageView android:layout_width="23dp" android:layout_height="23dp" android:layout_gravity="center"
+                    android:src="@drawable/ic_bell" app:tint="#FFFFFF" />
+                <TextView android:id="@+id/requestsCount" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_gravity="end|top" android:minWidth="18dp" android:minHeight="18dp" android:paddingHorizontal="3dp"
+                    android:gravity="center" android:textSize="11sp" android:textStyle="bold" android:textColor="#081218" android:visibility="gone"/>
             </FrameLayout>
-
         </LinearLayout>
-
+        <HorizontalScrollView android:id="@+id/pinStrip" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:scrollbars="none" android:clipToPadding="false" android:paddingHorizontal="16dp" android:paddingVertical="6dp">
+            <LinearLayout android:id="@+id/homePins" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"/>
+        </HorizontalScrollView>
+        <LinearLayout android:id="@+id/tabsContainer" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingStart="20dp" android:paddingEnd="12dp" android:gravity="center_vertical">
+            <TextView android:id="@+id/tabMessages" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:minHeight="48dp" android:gravity="center" android:textColor="#FFFFFF" android:text="Messages" android:textSize="16sp" android:fontFamily="@font/poppins_medium"/>
+            <TextView android:id="@+id/tabGroups" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="22dp"
+                android:minHeight="48dp" android:gravity="center" android:textColor="#AAB4C3" android:text="Groups" android:textSize="16sp" android:fontFamily="@font/poppins_medium"/>
+            <TextView android:id="@+id/groupsBadge" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="5dp"
+                android:minWidth="18dp" android:minHeight="18dp" android:paddingHorizontal="3dp" android:background="@drawable/badge_bg"
+                android:gravity="center" android:textColor="#FFFFFF" android:textSize="11sp" android:visibility="gone"/>
+            <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
+            <ImageButton android:id="@+id/homeSearch" android:layout_width="48dp" android:layout_height="48dp"
+                android:padding="13dp" android:scaleType="fitCenter" android:src="@drawable/ic_search"
+                android:contentDescription="Search" app:tint="#FFFFFF" android:background="?attr/selectableItemBackgroundBorderless"  />
+        </LinearLayout>
+        <EditText android:id="@+id/searchBar" android:layout_width="match_parent" android:layout_height="48dp" android:visibility="gone"
+            android:background="@drawable/secure_dot_button" android:layout_marginHorizontal="16dp" android:layout_marginVertical="6dp"
+            android:imeOptions="actionSearch" android:inputType="text" android:singleLine="true" android:hint="Search" android:textSize="16sp"
+            android:textColor="#FFFFFF" android:textColorHint="#BCC4D1" android:paddingHorizontal="18dp" />
     </LinearLayout>
 
-    <!-- Content Container -->
     <FrameLayout
         android:id="@+id/contentContainer"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:background="@color/surface_black"
         app:layout_constraintTop_toBottomOf="@id/headerContainer"
-        app:layout_constraintBottom_toBottomOf="parent">
+        app:layout_constraintBottom_toTopOf="@+id/bottomNav">
 
         <!-- Tor Status Banner (shown on pull-down, auto-hides after 5s) -->
         <TextView
@@ -240,10 +101,7 @@
             android:orientation="vertical"
             android:background="@color/surface_black">
 
-            <!-- Onboarding Carousel -->
-            <include
-                android:id="@+id/onboardingCarousel"
-                layout="@layout/include_onboarding_carousel" />
+
 
             <!-- Messages List -->
             <androidx.recyclerview.widget.RecyclerView
@@ -254,7 +112,7 @@
                 android:paddingStart="20dp"
                 android:paddingEnd="20dp"
                 android:paddingTop="8dp"
-                android:paddingBottom="130dp"
+                android:paddingBottom="86dp"
                 android:clipToPadding="false"
                 android:background="@color/surface_black" />
 
@@ -323,161 +181,7 @@
 
     </FrameLayout>
 
-    <!-- Bottom Navigation - Floating Glass Pill -->
-    <LinearLayout
-        android:id="@+id/bottomNav"
-        android:layout_width="0dp"
-        android:layout_height="80dp"
-        android:layout_marginStart="50dp"
-        android:layout_marginEnd="50dp"
-        android:layout_marginBottom="20dp"
-        android:orientation="horizontal"
-        android:background="@drawable/glass_nav_bg"
-        android:clipToOutline="true"
-        android:gravity="center_vertical"
-        android:baselineAligned="false"
-        android:elevation="8dp"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent">
-
-        <!-- Chats Nav Item -->
-        <LinearLayout
-            android:id="@+id/navMessages"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center_vertical"
-            android:layout_weight="1"
-            android:orientation="vertical"
-            android:gravity="center"
-            android:background="@drawable/nav_item_ripple"
-            android:clickable="true"
-            android:focusable="true">
-
-            <FrameLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="2dp">
-
-                <ImageView
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:src="@drawable/ic_nav_chat"
-                    app:tint="#FFFFFF"
-                    android:contentDescription="Chats" />
-
-                <!-- Badge for unread messages -->
-                <TextView
-                    android:id="@+id/unreadMessagesBadge"
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
-                    android:layout_gravity="top|end"
-                    android:layout_marginTop="-4dp"
-                    android:layout_marginEnd="-4dp"
-                    android:background="@drawable/badge_bg"
-                    android:gravity="center"
-                    android:textSize="9sp"
-                    android:textStyle="bold"
-                    android:textColor="?attr/colorOnSurface"
-                    android:visibility="gone" />
-
-            </FrameLayout>
-
-            <TextView
-                android:id="@+id/navMessagesLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Chats"
-                android:textSize="10sp"
-                android:textColor="#FFFFFF"
-                android:fontFamily="@font/poppins_medium" />
-
-        </LinearLayout>
-
-        <!-- Contacts Nav Item -->
-        <LinearLayout
-            android:id="@+id/navContacts"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center_vertical"
-            android:layout_weight="1"
-            android:orientation="vertical"
-            android:gravity="center"
-            android:background="@drawable/nav_item_ripple"
-            android:clickable="true"
-            android:focusable="true">
-
-            <FrameLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="2dp">
-
-                <ImageView
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:src="@drawable/ic_nav_contacts"
-                    app:tint="#FFFFFF"
-                    android:contentDescription="Contacts" />
-
-                <!-- Badge for pending friend requests -->
-                <TextView
-                    android:id="@+id/friendRequestBadge"
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
-                    android:layout_gravity="top|end"
-                    android:layout_marginTop="-4dp"
-                    android:layout_marginEnd="-4dp"
-                    android:background="@drawable/badge_bg"
-                    android:gravity="center"
-                    android:textSize="9sp"
-                    android:textStyle="bold"
-                    android:textColor="?attr/colorOnSurface"
-                    android:visibility="gone" />
-
-            </FrameLayout>
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Contacts"
-                android:textSize="10sp"
-                android:textColor="#FFFFFF"
-                android:fontFamily="@font/poppins_medium" />
-
-        </LinearLayout>
-
-        <!-- Profile Nav Item -->
-        <LinearLayout
-            android:id="@+id/navProfile"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center_vertical"
-            android:layout_weight="1"
-            android:orientation="vertical"
-            android:gravity="center"
-            android:background="@drawable/nav_item_ripple"
-            android:clickable="true"
-            android:focusable="true">
-
-            <ImageView
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:src="@drawable/ic_nav_profile"
-                app:tint="#FFFFFF"
-                android:layout_marginBottom="2dp"
-                android:contentDescription="Profile" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Profile"
-                android:textSize="10sp"
-                android:textColor="#FFFFFF"
-                android:fontFamily="@font/poppins_medium" />
-
-        </LinearLayout>
-
-    </LinearLayout>
+    <include layout="@layout/secure_footer" />
 
     <!-- Floating Compose FAB (bottom right, above nav bar) -->
     <FrameLayout
@@ -485,7 +189,7 @@
         android:layout_width="56dp"
         android:layout_height="56dp"
         android:layout_marginEnd="20dp"
-        android:layout_marginBottom="140dp"
+        android:layout_marginBottom="104dp"
         android:background="@drawable/compose_circle_bg"
         android:elevation="6dp"
         android:clickable="true"

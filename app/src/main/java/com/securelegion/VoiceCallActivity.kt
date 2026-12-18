@@ -1,5 +1,6 @@
 package com.securelegion
 
+import com.securelegion.privacy.Discreet
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
@@ -1286,7 +1287,7 @@ class VoiceCallActivity : BaseActivity() {
             .setSilent(true) // Explicitly mark as silent
             .build()
 
-        notificationManager?.notify(ONGOING_CALL_NOTIFICATION_ID, notification)
+        if (!Discreet.handled(this@VoiceCallActivity,false)) notificationManager?.notify(ONGOING_CALL_NOTIFICATION_ID, notification)
         Log.d(TAG, "Ongoing call notification shown")
     }
 
@@ -1319,7 +1320,7 @@ class VoiceCallActivity : BaseActivity() {
             .setSilent(true) // Explicitly mark as silent
             .build()
 
-        notificationManager?.notify(ONGOING_CALL_NOTIFICATION_ID, notification)
+        if (!Discreet.handled(this@VoiceCallActivity,false)) notificationManager?.notify(ONGOING_CALL_NOTIFICATION_ID, notification)
     }
 
     /**

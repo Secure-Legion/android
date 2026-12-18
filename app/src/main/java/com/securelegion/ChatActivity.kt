@@ -370,6 +370,8 @@ class ChatActivity : BaseActivity(), KeyboardVisibilityListener {
 
         // Setup UI
         val chatNameView = findViewById<TextView>(R.id.chatName)
+        findViewById<com.securelegion.views.EncryptionBadge>(R.id.encryptionBadge)
+            .bind(this, contactId, R.color.header_bg)
         chatNameView.text = contactName
         // Header is always black - force white text (no gradient)
         chatNameView.paint.shader = null
@@ -420,6 +422,7 @@ class ChatActivity : BaseActivity(), KeyboardVisibilityListener {
         setupContactAvatar()
 
         setupRecyclerView()
+        com.securelegion.design.Design(this).thread(this) { messageAdapter.chatTints = it }
         setupClickListeners()
 
         // Check for pre-filled message from ComposeActivity
@@ -541,8 +544,20 @@ class ChatActivity : BaseActivity(), KeyboardVisibilityListener {
         com.securelegion.services.TorService.setForegroundState(false)
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (::messagesRecyclerView.isInitialized && ::messageAdapter.isInitialized) {
+            messagesRecyclerView.post {
+                if (!isFinishing && !isDestroyed) messageAdapter.restorePreviews(messagesRecyclerView)
+            }
+        }
+    }
+
     override fun onStop() {
         super.onStop()
+        if (::messagesRecyclerView.isInitialized && ::messageAdapter.isInitialized) {
+            messageAdapter.releasePreviews(messagesRecyclerView)
+        }
         hideMediaKeyboard()
     }
 

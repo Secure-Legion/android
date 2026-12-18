@@ -153,6 +153,8 @@ object RustBridge {
      */
     external fun generateHybridKEMKeypairFromSeed(seed: ByteArray): ByteArray
 
+    external fun validateHybridPeer(x25519Public: ByteArray, kemPublic: ByteArray): Boolean
+
     /**
      * Hybrid KEM encapsulation - generate shared secret for recipient
      * Combines X25519 ECDH with Kyber-1024 encapsulation using HKDF-SHA256

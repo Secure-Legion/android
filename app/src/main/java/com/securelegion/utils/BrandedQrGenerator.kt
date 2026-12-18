@@ -37,6 +37,7 @@ object BrandedQrGenerator {
         val showLogo: Boolean = true,
         val mintText: String? = null,     // e.g. "1/5"
         val expiryText: String? = null,   // e.g. "12h 30m"
+        val highContrast: Boolean = false,
         val showWebsite: Boolean = true,
         val cornerRadiusPx: Float = 0f    // Sharp-square modules — scanners need crisp 1:1:3:1:1 ratio
     )
@@ -61,8 +62,8 @@ object BrandedQrGenerator {
             val bitmap = Bitmap.createBitmap(matrixWidth, matrixHeight, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
 
-            val bgColor = qrBgColor(context)
-            val moduleColor = qrModuleColor(context)
+            val bgColor = if (options.highContrast) android.graphics.Color.WHITE else qrBgColor(context)
+            val moduleColor = if (options.highContrast) android.graphics.Color.BLACK else qrModuleColor(context)
 
             // --- 3. Fill background ---
             canvas.drawColor(bgColor)

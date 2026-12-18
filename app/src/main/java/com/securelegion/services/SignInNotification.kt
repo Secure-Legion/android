@@ -1,5 +1,6 @@
 package com.securelegion.services
 
+import com.securelegion.privacy.Discreet
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -78,7 +79,7 @@ internal object SignInNotification {
                 enableVibration(false)
             }
         )
-        manager.notify(BOOT_ID, build(context, BOOT_CHANNEL, tunnelOff))
+        if (!Discreet.handled(context,false)) manager.notify(BOOT_ID, build(context, BOOT_CHANNEL, tunnelOff))
     }
 
     fun clearBootReminder(context: Context) {

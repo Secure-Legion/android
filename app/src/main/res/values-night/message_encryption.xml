@@ -1,0 +1,7 @@
+<resources>
+    <color name="pqe_verified_text">@color/pqe_mint</color>
+    <color name="pqe_awaiting_text">@color/pqe_blue</color>
+    <color name="pqe_unknown_text">@color/pqe_amber</color>
+    <color name="pqe_neutral_text">@color/pqe_gray</color>
+    <color name="pqe_panel">#222327</color>
+</resources>

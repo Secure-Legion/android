@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="secure_canvas">#000000</color>
+    <color name="secure_navy_glow">#102339</color>
+    <color name="secure_navy_panel">#10161F</color>
+    <color name="secure_navy_accent">#61E5BB</color>
+    <color name="secure_lime_glow">#1B260F</color>
+    <color name="secure_lime_panel">#151A12</color>
+    <color name="secure_lime_accent">#DCFB54</color>
+    <color name="secure_gray_glow">#303136</color>
+    <color name="secure_gray_panel">#1C1D20</color>
+    <color name="secure_gray_accent">#D5D6DA</color>
+    <color name="secure_avatar_start">#39596D</color>
+    <color name="secure_avatar_end">#152C48</color>
+    <color name="secure_thread">#161717</color>
+    <color name="secure_thread_meta">#B8BCC5</color>
+    <color name="secure_composer">#424244</color>
+    <color name="secure_footer_tint">#16569DFF</color>
+    <color name="secure_premium_gold">#FFC748</color>
+</resources>

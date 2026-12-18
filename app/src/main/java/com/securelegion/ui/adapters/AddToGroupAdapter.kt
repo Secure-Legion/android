@@ -32,20 +32,20 @@ class AddToGroupAdapter(
         holder.bind(getItem(position), selectedIds) { contact ->
             if (selectedIds.contains(contact.id)) {
                 selectedIds.remove(contact.id)
-                notifyItemChanged(position)
+                holder.bindingAdapterPosition.takeIf { it != RecyclerView.NO_POSITION }?.let { notifyItemChanged(it) }
             } else {
                 if (selectedIds.size >= maxSelection) {
                     onLimitReached?.invoke()
                 } else {
                     selectedIds.add(contact.id)
-                    notifyItemChanged(position)
+                    holder.bindingAdapterPosition.takeIf { it != RecyclerView.NO_POSITION }?.let { notifyItemChanged(it) }
                 }
             }
         }
     }
 
-    fun getSelectedContacts(): List<Contact> {
-        return currentList.filter { selectedIds.contains(it.id) }
+    fun getSelectedContacts(allContacts: List<Contact>): List<Contact> {
+        return allContacts.filter { selectedIds.contains(it.id) }
     }
 
     class ContactViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
@@ -67,6 +67,13 @@ class AddToGroupAdapter(
             }
 
             val isSelected = selectedIds.contains(contact.id)
+            val style = com.securelegion.design.Design(itemView.context)
+            itemView.setPadding(0,style.d(4),0,style.d(4))
+            itemView.findViewById<View>(R.id.contactRow).setPadding(style.d(12),style.d(12),style.d(12),style.d(12))
+            itemView.findViewById<View>(R.id.contactRow).background =
+                style.shape(style.panel,18,if (isSelected) style.highlight else null)
+            itemView.isSelected = isSelected
+            addButton.contentDescription = (if (isSelected) "Remove " else "Add ") + name
             if (isSelected) {
                 addButton.setImageResource(R.drawable.ic_check)
                 addButton.alpha = 0.5f

@@ -56,11 +56,19 @@ class AddGroupMembersActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_add_group_members)
 
+        val style = com.securelegion.design.Design(this)
+        findViewById<View>(R.id.headerContainer).background = style.header()
+        findViewById<View>(R.id.searchBar).background = style.shape(0x25FFFFFF,24)
+        findViewById<TextView>(R.id.doneButton).apply {
+            background = style.shape(style.accent,24)
+            setTextColor(android.graphics.Color.BLACK)
+            isEnabled = false
+        }
         initializeViews()
         setupSearch()
         loadContacts()
         onBackPressedDispatcher.addCallback(this) {
-            finishWithSelection()
+            finish()
         }
     }
 
@@ -88,7 +96,7 @@ class AddGroupMembersActivity : BaseActivity() {
 
         // Back button
         findViewById<View>(R.id.backButton).setOnClickListener {
-            finishWithSelection()
+            finish()
         }
 
         // Done button
@@ -98,7 +106,7 @@ class AddGroupMembersActivity : BaseActivity() {
     }
 
     private fun finishWithSelection() {
-        val selectedContacts = adapter.getSelectedContacts()
+        val selectedContacts = adapter.getSelectedContacts(allContacts)
         val resultIds = selectedContacts.joinToString(",") { it.id.toString() }
         val resultIntent = Intent().apply {
             putExtra(RESULT_SELECTED_IDS, resultIds)
@@ -163,7 +171,8 @@ class AddGroupMembersActivity : BaseActivity() {
 
                 withContext(Dispatchers.Main) {
                     allContacts = contacts.sortedBy { it.displayName.uppercase() }
-                    adapter.submitList(allContacts)
+                    filterContacts(searchBar.text.toString())
+                    findViewById<View>(R.id.doneButton).isEnabled = true
 
                     if (allContacts.isEmpty()) {
                         emptyState.visibility = View.VISIBLE
@@ -179,6 +188,15 @@ class AddGroupMembersActivity : BaseActivity() {
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to load contacts", e)
                 withContext(Dispatchers.Main) {
+                    val retry = findViewById<TextView>(R.id.doneButton)
+                    retry.isEnabled = true
+                    retry.text = "Retry"
+                    retry.setOnClickListener {
+                        retry.isEnabled = false
+                        retry.text = "Done"
+                        retry.setOnClickListener { finishWithSelection() }
+                        loadContacts()
+                    }
                     ThemedToast.show(this@AddGroupMembersActivity, "Failed to load contacts")
                 }
             }

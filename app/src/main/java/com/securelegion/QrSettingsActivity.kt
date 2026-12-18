@@ -1,6 +1,8 @@
 package com.securelegion
 
 import android.os.Bundle
+import com.securelegion.design.*
+import android.widget.LinearLayout
 import android.view.View
 import android.widget.TextView
 import androidx.appcompat.widget.SwitchCompat
@@ -25,50 +27,48 @@ class QrSettingsActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_qr_settings)
-
-        findViewById<View>(R.id.backButton).setOnClickListener { finish() }
-
-        setupExpirySlider()
-        setupMaxUsesSlider()
-    }
-
-    private fun setupExpirySlider() {
         val prefs = getSharedPreferences("security_prefs", MODE_PRIVATE)
-        val slider = findViewById<Slider>(R.id.expirySlider)
-        val valueText = findViewById<TextView>(R.id.expiryValueText)
-
-        val savedInterval = prefs.getLong("pin_rotation_interval_ms", 24 * 60 * 60 * 1000L)
-        val index = expiryValuesMs.indexOf(savedInterval).let { if (it < 0) 3 else it }
-        slider.value = index.toFloat()
-        valueText.text = expiryLabels[index]
-
-        slider.addOnChangeListener { _, value, fromUser ->
-            val i = value.toInt()
-            valueText.text = expiryLabels[i]
-            if (fromUser) {
-                prefs.edit().putLong("pin_rotation_interval_ms", expiryValuesMs[i]).apply()
+        with(Design(this)) {
+            val (body,hero) = section(this@QrSettingsActivity,"QR code settings",R.drawable.ic_qr_code)
+            hero.line(text("Choose when Secure should refresh your friend code.",16,false,onContour))
+            fun options(title: String, subtitle: String, labels: Array<String>, selected: Int, save: (Int) -> Unit) {
+                val card = column().apply {
+                    background = shape(panel,24)
+                    setPadding(d(14),d(16),d(14),d(14))
+                }
+                card.line(text(title,19,true),0)
+                card.line(text(subtitle,14,false,muted),4)
+                val buttons = mutableListOf<android.widget.Button>()
+                fun show(i: Int) {
+                    buttons.forEachIndexed { n, button ->
+                        button.isSelected = i == n
+                        button.setTextColor(if (i == n) android.graphics.Color.BLACK else ink)
+                        button.background = shape(if (i == n) accent else 0x17777777,24)
+                    }
+                }
+                val cols = if (resources.configuration.fontScale > 1.25 || resources.configuration.screenWidthDp < 360) 2 else 3
+                labels.indices.chunked(cols).forEach { group ->
+                    val row = row()
+                    group.forEach { index ->
+                        val button = action(labels[index]) { save(index); show(index) }
+                        button.textSize = 14f
+                        button.setPadding(d(3),d(8),d(3),d(8))
+                        buttons.add(button)
+                        row.flex(button,4)
+                    }
+                    repeat(cols-group.size) { row.flex(android.widget.Space(ctx),4) }
+                    card.line(row,8)
+                }
+                show(selected)
+                body.line(card,20)
             }
+            options("Expiry time","Refresh after this much time.",expiryLabels,
+                expiryValuesMs.indexOf(prefs.getLong("pin_rotation_interval_ms",expiryValuesMs[3])).let { if (it < 0) 3 else it }
+            ) { prefs.edit().putLong("pin_rotation_interval_ms",expiryValuesMs[it]).apply() }
+            options("Scan limit","Refresh after this many uses.",usesLabels,
+                usesValues.indexOf(prefs.getInt("pin_max_uses",5)).let { if (it < 0) 2 else it }
+            ) { prefs.edit().putInt("pin_max_uses",usesValues[it]).apply() }
+            body.line(text("Changes save automatically. Unlimited removes the scan limit. Your code still expires on time.",14,false,muted))
         }
     }
-
-    private fun setupMaxUsesSlider() {
-        val prefs = getSharedPreferences("security_prefs", MODE_PRIVATE)
-        val slider = findViewById<Slider>(R.id.maxUsesSlider)
-        val valueText = findViewById<TextView>(R.id.maxUsesValueText)
-
-        val savedMaxUses = prefs.getInt("pin_max_uses", 5)
-        val index = usesValues.indexOf(savedMaxUses).let { if (it < 0) 2 else it }
-        slider.value = index.toFloat()
-        valueText.text = usesLabels[index]
-
-        slider.addOnChangeListener { _, value, fromUser ->
-            val i = value.toInt()
-            valueText.text = usesLabels[i]
-            if (fromUser) {
-                prefs.edit().putInt("pin_max_uses", usesValues[i]).apply()
-            }
-        }
-    }
-
 }

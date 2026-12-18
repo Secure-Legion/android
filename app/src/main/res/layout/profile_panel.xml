@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/portraitPanel" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:layout_marginHorizontal="9dp" android:layout_marginTop="4dp"
+    android:paddingHorizontal="18dp" android:paddingTop="15dp" android:paddingBottom="23dp" android:orientation="vertical">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+        <ImageButton android:id="@+id/backButton" android:layout_width="48dp" android:layout_height="48dp"
+            android:padding="13dp" android:scaleType="fitCenter" android:src="@drawable/ic_back_arrow" android:contentDescription="Back" />
+        <TextView android:id="@+id/portraitTitle" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:gravity="center" android:fontFamily="@font/space_grotesk_bold" android:textSize="18sp"/>
+        <ImageButton android:id="@+id/settingsButton" android:layout_width="48dp" android:layout_height="48dp"
+            android:padding="13dp" android:scaleType="fitCenter" android:src="@drawable/ic_settings" android:contentDescription="QR code settings"/>
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/portraitIdentity" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:layout_marginTop="14dp">
+        <FrameLayout android:id="@+id/portraitFrame" android:layout_width="112dp" android:layout_height="112dp">
+            <com.securelegion.views.AvatarView android:id="@+id/profilePhotoAvatar"
+                android:layout_width="match_parent" android:layout_height="match_parent" android:layout_marginEnd="4dp" android:layout_marginBottom="4dp"/>
+            <com.securelegion.views.EncryptionBadge android:id="@+id/encryptionBadge"
+                android:layout_width="48dp" android:layout_height="48dp" android:layout_gravity="bottom|end" android:visibility="gone" />
+        </FrameLayout>
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:layout_marginStart="15dp" android:orientation="vertical">
+            <TextView android:id="@+id/usernameText" android:layout_width="match_parent" android:layout_height="48dp"
+                android:gravity="center_vertical" android:fontFamily="@font/space_grotesk_bold" android:maxLines="1" android:ellipsize="end"
+                android:autoSizeTextType="uniform" android:autoSizeMinTextSize="17sp" android:autoSizeMaxTextSize="34sp" android:autoSizeStepGranularity="1sp"/>
+            <TextView android:id="@+id/editProfilePhotoButton" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:maxLines="2" android:ellipsize="end" android:minHeight="42dp" android:gravity="center_vertical" android:textSize="16sp"
+                android:fontFamily="@font/poppins_regular" android:text="Edit photo" android:drawablePadding="8dp"/>
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/portraitActions" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="17dp" android:orientation="horizontal" android:gravity="center_vertical" android:baselineAligned="false"/>
+</LinearLayout>

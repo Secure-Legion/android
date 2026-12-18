@@ -37,8 +37,28 @@ class BackupSeedPhraseActivity : AppCompatActivity() {
         }
 
         initializeViews()
+        wordViews.forEach { it.isSaveEnabled = false }
         displaySeedPhrase()
         setupClickListeners()
+    }
+
+    override fun onStop() {
+        if (::wordViews.isInitialized) {
+            wordViews.forEach { it.text = "" }
+            seedPhrase = ""
+        }
+        super.onStop()
+    }
+
+    override fun onRestart() {
+        super.onRestart()
+        if (com.securelegion.privacy.AppGuard.protected(this) || com.securelegion.privacy.Discreet.active(this)) {
+            com.securelegion.privacy.AppGuard.route(this)
+            finish()
+        } else {
+            seedPhrase = KeyManager.getInstance(this).getSeedPhrase().orEmpty()
+            displaySeedPhrase()
+        }
     }
 
     private fun initializeViews() {

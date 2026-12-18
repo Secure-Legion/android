@@ -5,16 +5,19 @@
     android:layout_height="match_parent"
     android:background="@color/surface_black">
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/contactsList"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:paddingStart="20dp"
-        android:paddingEnd="20dp"
-        android:paddingTop="8dp"
-        android:paddingBottom="130dp"
-        android:clipToPadding="false"
-        android:background="@color/surface_black" />
+    <FrameLayout android:id="@+id/peoplePanel"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:layout_marginTop="12dp" android:layout_marginBottom="82dp">
+        <com.securelegion.design.ContactDeck android:id="@+id/spotlight"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:layout_marginEnd="37dp" android:visibility="gone" />
+        <LinearLayout android:id="@+id/letterIndex"
+            android:layout_width="37dp" android:layout_height="match_parent"
+            android:layout_gravity="end" android:orientation="vertical" android:visibility="gone" />
+        <androidx.recyclerview.widget.RecyclerView android:id="@+id/contactsList"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:paddingHorizontal="18dp" android:clipToPadding="false" android:visibility="gone" />
+    </FrameLayout>
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/requestsList"
@@ -23,7 +26,7 @@
         android:paddingStart="20dp"
         android:paddingEnd="20dp"
         android:paddingTop="8dp"
-        android:paddingBottom="130dp"
+        android:paddingBottom="86dp"
         android:clipToPadding="false"
         android:background="@color/surface_black"
         android:visibility="gone" />
@@ -48,7 +51,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="No Contacts Yet"
+            android:id="@+id/peopleEmptyTitle" android:text="No contacts yet"
             android:textColor="?attr/colorOnSurfaceVariant"
             android:textSize="16sp"
             android:fontFamily="@font/poppins_medium" />
@@ -57,7 +60,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Add a contact to get started"
+            android:id="@+id/peopleEmptyHint" android:text="Tap + to add a friend."
             android:textColor="@color/text_muted"
             android:textSize="13sp"
             android:fontFamily="@font/poppins_regular" />

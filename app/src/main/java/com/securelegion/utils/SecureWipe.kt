@@ -61,6 +61,9 @@ object SecureWipe {
         }
 
         // Clear live SharedPreferences instances before deleting their XML files.
+        bestEffort("clear shortcut settings") {
+            com.securelegion.privacy.Discreet.clearedAccount(appContext)
+        }
         bestEffort("clear preferences") {
             clearAllSharedPreferences(appContext)
         }

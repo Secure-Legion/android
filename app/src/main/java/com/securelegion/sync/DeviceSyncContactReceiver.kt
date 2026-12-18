@@ -97,6 +97,7 @@ internal class DeviceSyncContactReceiver(
                 // Preserve this row for a future card or repair while other work proceeds.
             }
         }
+        if (committed.isNotEmpty()) com.securelegion.database.DeviceChatPqeEvidence.changed()
         return committed
     }
 

@@ -3,6 +3,7 @@ package com.securelegion
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import com.securelegion.design.*
 import android.util.Log
 import android.util.Patterns
 import android.view.LayoutInflater
@@ -32,13 +33,13 @@ class ContactOptionsActivity : BaseActivity() {
         private const val TAG = "ContactOptions"
     }
 
+    private lateinit var panel: ProfilePanel
+    private val favorites by lazy { getSharedPreferences("contact_favorites", MODE_PRIVATE) }
+    private var favoriteKey: String? = null
+    private var username = ""
     private lateinit var contactName: TextView
-    private lateinit var contactNickname: TextView
     private lateinit var editNicknameButton: TextView
     private lateinit var profilePicture: com.securelegion.views.AvatarView
-    private lateinit var blockContactSwitch: androidx.appcompat.widget.SwitchCompat
-    private lateinit var trustedContactSwitch: androidx.appcompat.widget.SwitchCompat
-    private lateinit var trustedStarIcon: ImageView
     private var fullAddress: String = ""
     private var contactId: Long = -1
     private var isTrustedContact: Boolean = false
@@ -68,6 +69,7 @@ class ContactOptionsActivity : BaseActivity() {
         val address = intent.getStringExtra("CONTACT_ADDRESS") ?: ""
         fullAddress = address
 
+        panel = ProfilePanel(this,false)
         initializeViews()
         setupContactInfo(name)
         loadContactStatus()
@@ -80,13 +82,9 @@ class ContactOptionsActivity : BaseActivity() {
     }
 
     private fun initializeViews() {
-        contactName = findViewById(R.id.contactName)
-        contactNickname = findViewById(R.id.contactNickname)
-        editNicknameButton = findViewById(R.id.editNicknameButton)
-        profilePicture = findViewById(R.id.profilePicture)
-        blockContactSwitch = findViewById(R.id.blockContactSwitch)
-        trustedContactSwitch = findViewById(R.id.trustedContactSwitch)
-        trustedStarIcon = findViewById(R.id.trustedStarIcon)
+        contactName = findViewById(R.id.usernameText)
+        editNicknameButton = findViewById(R.id.editProfilePhotoButton)
+        profilePicture = findViewById(R.id.profilePhotoAvatar)
 
         // Tab views
         tabMedia = findViewById(R.id.tabMedia)
@@ -102,8 +100,10 @@ class ContactOptionsActivity : BaseActivity() {
     }
 
     private fun setupContactInfo(name: String) {
-        contactName.text = name
-        com.securelegion.utils.TextGradient.apply(contactName)
+        findViewById<com.securelegion.views.EncryptionBadge>(R.id.encryptionBadge)
+            .bind(this, contactId, R.color.surface_black)
+        updateNicknameUI(name)
+        findViewById<View>(R.id.actionFav).isEnabled = false
     }
 
     private fun loadContactStatus() {
@@ -124,12 +124,13 @@ class ContactOptionsActivity : BaseActivity() {
                     isBlocked = contact.isBlocked
                     currentNickname = contact.nickname
                     updateNicknameUI(contact.displayName)
-                    updateTrustedContactUI()
-                    updateBlockUI()
+                    favoriteKey = "favorite_" + contact.id + "_" + contact.publicKeyBase64.hashCode()
+                findViewById<View>(R.id.actionFav).isEnabled = true
+                updateFavoriteUI()
                     loadMuteStatus()
 
                     // Load contact's profile photo or show initial
-                    profilePicture.setName(contact.displayName)
+                    profilePicture.setName(contact.displayName.removePrefix("@").take(1))
                     if (!contact.profilePictureBase64.isNullOrEmpty()) {
                         profilePicture.setPhotoBase64(contact.profilePictureBase64)
                     }
@@ -140,30 +141,33 @@ class ContactOptionsActivity : BaseActivity() {
         }
     }
 
-    private fun updateBlockUI() {
-        blockContactSwitch.isChecked = isBlocked
-        val blockLabel = findViewById<TextView>(R.id.blockLabel)
-        val blockIcon = findViewById<ImageView>(R.id.blockIcon)
-        if (isBlocked) {
-            blockLabel?.text = "unblock"
-            blockIcon?.setColorFilter(android.graphics.Color.parseColor("#FF4444"))
-        } else {
-            blockLabel?.text = "block"
-            blockIcon?.clearColorFilter()
-        }
+    private fun updateFavoriteUI() {
+        val key = favoriteKey ?: return
+        val fav = favorites.getBoolean(key,false)
+        panel.update(R.id.actionFav,if (fav) "Unfavorite" else "Favorite",
+            if (fav) R.drawable.ic_star_filled else R.drawable.ic_star_outline)
     }
 
-    private fun updateTrustedContactUI() {
-        trustedContactSwitch.isChecked = isTrustedContact
-        val favLabel = findViewById<TextView>(R.id.favLabel)
-        if (isTrustedContact) {
-            trustedStarIcon.setImageResource(R.drawable.ic_star_filled)
-            trustedStarIcon.setColorFilter(android.graphics.Color.WHITE)
-            favLabel?.text = "uncircle"
-        } else {
-            trustedStarIcon.setImageResource(R.drawable.ic_star_outline)
-            trustedStarIcon.clearColorFilter()
-            favLabel?.text = "circle"
+    private fun showMore(name: String) {
+        val sheet = GlassBottomSheetDialog(this)
+        with(Design(this)) {
+            val body = column().apply {
+                setPadding(d(20),d(12),d(20),d(28))
+                background = shape(canvas,24)
+                line(text("Contact options",21,true))
+                line(action(if (isTrustedContact) "Remove from trusted contacts" else "Add to trusted contacts") {
+                    sheet.dismiss()
+                    toggleTrustedContactStatus()
+                })
+                line(text("Trusted contacts receive your distress alerts. Favorites are separate.",13,false,muted))
+                line(action(if (isBlocked) "Unblock" else "Block") { sheet.dismiss(); toggleBlockStatus() })
+                line(action("Delete contact") { sheet.dismiss(); showDeleteConfirmationDialog(name) }.apply {
+                    setTextColor(if (dark) 0xFFFF7676.toInt() else 0xFFAF2424.toInt())
+                })
+                line(action("Cancel") { sheet.dismiss() })
+            }
+            sheet.setContentView(body)
+            sheet.show()
         }
     }
 
@@ -174,15 +178,8 @@ class ContactOptionsActivity : BaseActivity() {
     }
 
     private fun updateMuteUI() {
-        val muteIcon = findViewById<ImageView>(R.id.muteIcon)
-        val muteLabel = findViewById<TextView>(R.id.muteLabel)
-        if (isMuted) {
-            muteIcon?.setImageResource(R.drawable.ic_speaker_off)
-            muteLabel?.text = "unmute"
-        } else {
-            muteIcon?.setImageResource(R.drawable.ic_speaker)
-            muteLabel?.text = "mute"
-        }
+        panel.update(R.id.actionMute,if (isMuted) "Unmute" else "Mute",
+            if (isMuted) R.drawable.ic_bell_muted else R.drawable.ic_bell)
     }
 
     private fun toggleMuteStatus() {
@@ -214,7 +211,7 @@ class ContactOptionsActivity : BaseActivity() {
                     database.contactDao().updateDistressContactStatus(contactId, isTrustedContact)
                 }
 
-                updateTrustedContactUI()
+
 
                 // Re-backup + broadcast: isDistressContact is part of the exported contact-list schema
                 withContext(Dispatchers.IO) {
@@ -254,7 +251,7 @@ class ContactOptionsActivity : BaseActivity() {
                     database.contactDao().updateBlockedStatus(contactId, isBlocked)
                 }
 
-                updateBlockUI()
+
 
                 // Re-backup + broadcast: isBlocked is part of the exported contact-list schema
                 withContext(Dispatchers.IO) {
@@ -277,27 +274,10 @@ class ContactOptionsActivity : BaseActivity() {
     }
 
     private fun updateNicknameUI(username: String) {
-        if (!currentNickname.isNullOrBlank()) {
-            // Nickname is set — show nickname large, username smaller below
-            contactNickname.text = currentNickname
-            contactNickname.visibility = View.VISIBLE
-            com.securelegion.utils.TextGradient.apply(contactNickname)
-
-            contactName.textSize = 14f
-            contactName.text = username
-            contactName.setTextColor(ContextCompat.getColor(this, R.color.text_muted))
-
-            editNicknameButton.text = "Edit Nickname"
-        } else {
-            // No nickname — show username large
-            contactNickname.visibility = View.GONE
-            contactName.textSize = 26f
-            contactName.text = username
-            contactName.setTextColor(resources.getColor(R.color.lock_title_gray, theme))
-            com.securelegion.utils.TextGradient.apply(contactName)
-
-            editNicknameButton.text = "Set Nickname"
-        }
+        this.username = username.removePrefix("@")
+        contactName.text = "@" + this.username
+        editNicknameButton.text = currentNickname?.takeIf { it.isNotBlank() } ?: "Set nickname"
+        editNicknameButton.contentDescription = if (currentNickname.isNullOrBlank()) "Set nickname" else "Edit nickname, $currentNickname"
     }
 
     private fun showNicknameDialog(username: String) {
@@ -374,7 +354,7 @@ class ContactOptionsActivity : BaseActivity() {
 
         // Nickname edit button
         editNicknameButton.setOnClickListener {
-            showNicknameDialog(name)
+            showNicknameDialog(username)
         }
 
         // Message action
@@ -391,33 +371,32 @@ class ContactOptionsActivity : BaseActivity() {
             toggleMuteStatus()
         }
 
-        // Fav action (trusted contact toggle)
+        // A local favorite must never opt a person into receiving distress messages.
         findViewById<View>(R.id.actionFav).setOnClickListener {
-            toggleTrustedContactStatus()
+            val key = favoriteKey ?: return@setOnClickListener
+            favorites.edit().putBoolean(key,!favorites.getBoolean(key,false)).apply()
+            updateFavoriteUI()
         }
-
-        // Delete action
-        findViewById<View>(R.id.actionDelete).setOnClickListener {
-            showDeleteConfirmationDialog(name)
-        }
-
-        // Block action button
-        findViewById<View>(R.id.actionBlock).setOnClickListener {
-            toggleBlockStatus()
-        }
+        findViewById<View>(R.id.settingsButton).setOnClickListener { showMore(name) }
+        findViewById<View>(R.id.portraitIdentity).setOnClickListener { showNicknameDialog(username) }
     }
 
     private fun setupTabs() {
         val tabs = listOf(tabMedia, tabVoice, tabFiles, tabLinks, tabGroups)
         val contents = listOf(mediaTabContent, voiceTabContent, filesTabContent, linksTabContent, groupsTabContent)
 
+        val style = Design(this)
         fun selectTab(index: Int) {
             tabs.forEachIndexed { i, tab ->
                 if (i == index) {
-                    tab.setBackgroundResource(R.drawable.contact_tab_active)
-                    tab.setTextColor(ContextCompat.getColor(this, R.color.tab_pill_active_text))
+                    tab.background = style.shape(if (style.dark) 0x21FFFFFF else 0x16000000,24)
+                    tab.setTextColor(style.ink)
+                    val underline = style.shape(style.highlight,2)
+                    underline.setBounds(0,0,style.d(42),style.d(3))
+                    tab.setCompoundDrawables(null,null,null,underline)
                 } else {
-                    tab.setBackgroundResource(R.drawable.contact_tab_inactive)
+                    tab.background = null
+                    tab.setCompoundDrawables(null,null,null,null)
                     tab.setTextColor(ContextCompat.getColor(this, R.color.text_muted))
                 }
             }
@@ -478,7 +457,7 @@ class ContactOptionsActivity : BaseActivity() {
 
                 mediaEmptyState.visibility = View.GONE
                 mediaRecyclerView.visibility = View.VISIBLE
-                mediaRecyclerView.layoutManager = GridLayoutManager(this@ContactOptionsActivity, 3)
+                mediaRecyclerView.layoutManager = GridLayoutManager(this@ContactOptionsActivity, 2)
                 mediaRecyclerView.adapter = MediaGridAdapter(
                     mediaItems = mediaItems,
                     decryptImage = { encryptedBytes ->

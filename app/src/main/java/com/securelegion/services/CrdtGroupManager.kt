@@ -1,5 +1,6 @@
 package com.securelegion.services
 
+import com.securelegion.privacy.Discreet
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -244,6 +245,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * Persisted to DB so it survives app restart.
      */
     private suspend fun queuePendingDelivery(groupId: String, pubkeyHex: String, wireType: Byte, payload: ByteArray) {
+        if (!LegacyGroupAccess.retryable(wireType.toInt() and 0xff)) return
         val db = getDatabase()
         val delivery = PendingGroupDelivery(
             groupId = groupId,
@@ -268,7 +270,8 @@ class CrdtGroupManager private constructor(private val context: Context) {
         Log.i(TAG, "FLUSH_PENDING: ${pending.size} deliveries to ${pubkeyHex.take(8)} via $onion")
         for (delivery in pending) {
             try {
-                val success = RustBridge.sendMessageBlob(onion, delivery.payload, delivery.wireType.toByte())
+                val destination = retryRoute(db, delivery)?.onion ?: continue
+                val success = RustBridge.sendMessageBlob(destination, delivery.payload, delivery.wireType.toByte())
                 if (success) {
                     db.pendingGroupDeliveryDao().deleteById(delivery.id)
                     Log.d(TAG, "FLUSH_PENDING: delivered id=${delivery.id}")
@@ -298,7 +301,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
                     if (due.isEmpty()) continue
                     Log.i(TAG, "PENDING_RETRY: ${due.size} deliveries due for retry")
                     for (delivery in due) {
-                        val routing = resolveRouting(db, delivery.targetPubkeyHex, delivery.groupId)
+                        val routing = retryRoute(db, delivery)
                         if (routing != null) {
                             try {
                                 val success = RustBridge.sendMessageBlob(routing.onion, delivery.payload, delivery.wireType.toByte())
@@ -444,6 +447,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
                             continue
                         }
 
+                        if (com.securelegion.database.DelegatedGroupStateStore(db).isAdopted(pending.groupId)) continue
                         val routing = resolveRouting(db, pending.targetPeerPubkeyHex, pending.groupId)
                         if (routing != null) {
                             try {
@@ -568,7 +572,31 @@ class CrdtGroupManager private constructor(private val context: Context) {
         check(!adopted) { "Group uses delegated mixed history" }
     }
 
-    // ==================== Wire Format Helpers ====================
+    private fun CrdtMember.active() = LegacyGroupAccess.eligible(accepted, removed, banned)
+
+    private suspend fun authorizedRoute(group: String, signer: String): PeerRouting? {
+        if (group.length != 64 || signer.length != 64 || !LegacyGroupAccess.settled(group)) return null
+        val db = getDatabase()
+        if (com.securelegion.database.DelegatedGroupStateStore(db).isAdopted(group) ||
+            db.groupDao().getGroupById(group)?.isPendingInvite != false) return null
+        val self = bytesToHex(keyManager.getSigningPublicKey())
+        val members = queryMembers(group)
+        if (signer == self || members.singleOrNull { it.pubkeyHex == self }?.active() != true ||
+            members.singleOrNull { it.pubkeyHex == signer }?.active() != true) return null
+        val pinned = db.contactDao().getContactByPublicKey(Base64.encodeToString(hexToBytes(signer), Base64.NO_WRAP))
+            ?: return null
+        if (pinned.isBlocked || pinned.friendshipStatus != com.securelegion.database.entities.Contact.FRIENDSHIP_CONFIRMED ||
+            pinned.messagingOnion.isNullOrBlank() || !LegacyGroupAccess.settled(group)) return null
+        return PeerRouting(pinned.messagingOnion.trim().lowercase(), "")
+    }
+
+    private suspend fun retryRoute(db: SecureLegionDatabase, row: PendingGroupDelivery): PeerRouting? {
+        if (!LegacyGroupAccess.retryable(row.wireType) || row.groupId.isBlank() ||
+            com.securelegion.database.DelegatedGroupStateStore(db).isAdopted(row.groupId)) return null
+        if (row.wireType in 0x31..0x36) return authorizedRoute(row.groupId, row.targetPubkeyHex)
+        return resolveRouting(db, row.targetPubkeyHex, row.groupId)
+    }
+
 
     /**
      * Pack ops into length-prefixed format for Rust: [4-byte BE u32 len][op bytes]...
@@ -632,7 +660,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
 
     private suspend fun broadcastTrackedOpToGroup(groupId: String, opBytes: ByteArray, ackTracking: Pair<String, Long>?) {
         val db = getDatabase()
-        val members = queryMembers(groupId).filter { it.accepted && !it.removed }
+        val members = queryMembers(groupId).filter { it.active() }
         val localPubkeyHex = bytesToHex(keyManager.getSigningPublicKey())
 
         // Build payload: [groupId:32][packedOps]
@@ -746,7 +774,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      */
     private suspend fun broadcastRaw(groupId: String, wireType: Byte, payload: ByteArray) {
         val db = getDatabase()
-        val members = queryMembers(groupId).filter { it.accepted && !it.removed }
+        val members = queryMembers(groupId).filter { it.active() }
         val localPubkeyHex = bytesToHex(keyManager.getSigningPublicKey())
         val isSyncRequest = (wireType.toInt() and 0xFF) == 0x32
 
@@ -756,7 +784,8 @@ class CrdtGroupManager private constructor(private val context: Context) {
         val unreachableRaw = mutableListOf<String>()
         for (member in members) {
             if (member.pubkeyHex == localPubkeyHex) continue
-            val routing = resolveRouting(db, member.pubkeyHex, groupId)
+            val routing = if (wireType.toInt() in 0x31..0x36) authorizedRoute(groupId, member.pubkeyHex)
+                else resolveRouting(db, member.pubkeyHex, groupId)
             if (routing == null) {
                 Log.w(TAG, "broadcastRaw: no routing for ${member.deviceIdHex.take(8)} — queueing 0x${"%02x".format(wireType)}")
                 unreachableRaw.add(member.pubkeyHex)
@@ -881,7 +910,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
             val pubkeyBytes = hexToBytes(entry.pubkeyHex)
             val x25519Bytes = if (entry.x25519Hex.length == 64) hexToBytes(entry.x25519Hex) else ByteArray(32)
             val onionBytes = entry.onion.toByteArray(Charsets.UTF_8)
-            val nameBytes = entry.displayName.toByteArray(Charsets.UTF_8)
+            val nameBytes = ByteArray(0) // Local address book labels are private.
 
             innerBuf.write(pubkeyBytes)       // 32 bytes
             innerBuf.write(x25519Bytes)       // 32 bytes
@@ -896,7 +925,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
 
         // Sign the inner payload with our Ed25519 key
         val privKey = keyManager.getSigningKeyBytes()
-        val signature = RustBridge.signData(innerPayload, privKey)
+        val signature = try { RustBridge.signData(innerPayload, privKey) } finally { privKey.fill(0) }
 
         // Build full payload: [groupId:32][senderPubkey:32][sig:64][innerPayload]
         val senderPubkey = keyManager.getSigningPublicKey()
@@ -933,17 +962,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
 
         // Verify sender is an accepted, non-removed member of the group
         val senderHex = bytesToHex(senderPubkey)
-        try {
-            ensureLoaded(groupIdHex)
-            val members = queryMembers(groupIdHex)
-            val senderMember = members.find { it.pubkeyHex == senderHex }
-            if (senderMember == null || !senderMember.accepted || senderMember.removed) {
-                Log.e(TAG, "ROUTING_UPDATE: sender ${senderHex.take(8)} is NOT an active group member — dropping")
-                return null
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "ROUTING_UPDATE: could not verify membership for ${senderHex.take(8)} — accepting on trust (group may not be loaded)", e)
-        }
+        if (authorizedRoute(groupIdHex, senderHex) == null) return null
 
         // Parse entries
         if (innerPayload.size < 2) return null
@@ -980,7 +999,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
             ))
         }
 
-        Log.i(TAG, "ROUTING_UPDATE: verified ${entries.size} entries from ${senderHex.take(8)}")
+        if (entries.size != count || offset != innerPayload.size) return null
         return entries
     }
 
@@ -989,8 +1008,9 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * Includes routing for all accepted members (Contact + GroupPeer fallback).
      */
     private suspend fun sendRoutingDirectoryToMember(groupId: String, recipientPubkeyHex: String) {
+        val recipientRouting = authorizedRoute(groupId, recipientPubkeyHex) ?: return
         val db = getDatabase()
-        val members = queryMembers(groupId).filter { it.accepted && !it.removed }
+        val members = queryMembers(groupId).filter { it.active() }
         val localPubkeyHex = bytesToHex(keyManager.getSigningPublicKey())
 
         val entries = mutableListOf<RoutingEntry>()
@@ -1029,24 +1049,8 @@ class CrdtGroupManager private constructor(private val context: Context) {
         }
 
         val payload = packRoutingUpdate(groupId, entries)
-        val recipientRouting = resolveRouting(db, recipientPubkeyHex, groupId)
-        if (recipientRouting == null) {
-            Log.w(TAG, "sendRoutingDirectory: can't reach invitee ${recipientPubkeyHex.take(8)} — queueing")
-            queuePendingDelivery(groupId, recipientPubkeyHex, 0x35.toByte(), payload)
-            return
-        }
-
-        try {
-            val success = RustBridge.sendMessageBlob(recipientRouting.onion, payload, 0x35.toByte())
-            Log.i(TAG, "sendRoutingDirectory: sent ${entries.size} entries to ${recipientRouting.displayName} — success=$success")
-            if (!success) {
-                Log.w(TAG, "sendRoutingDirectory: send returned false — queueing for retry")
-                queuePendingDelivery(groupId, recipientPubkeyHex, 0x35.toByte(), payload)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "sendRoutingDirectory: failed — queueing for retry", e)
-            queuePendingDelivery(groupId, recipientPubkeyHex, 0x35.toByte(), payload)
-        }
+        if (authorizedRoute(groupId, recipientPubkeyHex)?.onion == recipientRouting.onion)
+            RustBridge.sendMessageBlob(recipientRouting.onion, payload, 0x35.toByte())
     }
 
     /**
@@ -1054,6 +1058,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * Used when inviting: tell everyone how to reach the new member.
      */
     private suspend fun broadcastRoutingAnnounce(groupId: String, newMemberPubkeyHex: String) {
+        if (authorizedRoute(groupId, newMemberPubkeyHex) == null) return
         val db = getDatabase()
 
         // Get new member's routing info (they're our friend, so Contact table has it)
@@ -1212,8 +1217,16 @@ class CrdtGroupManager private constructor(private val context: Context) {
         val db = getDatabase()
         val localPubkeyHex = bytesToHex(keyManager.getSigningPublicKey())
 
+        val members = queryMembers(groupIdHex).filter { it.active() }.map { it.pubkeyHex }.toSet()
         for (entry in entries) {
-            if (entry.pubkeyHex == localPubkeyHex) continue // skip self
+            if (entry.pubkeyHex == localPubkeyHex || entry.pubkeyHex !in members ||
+                !entry.onion.matches(Regex("[a-z2-7]{56}\\.onion")) || entry.x25519Hex.all { it == '0' }) continue
+            val ed = Base64.encodeToString(hexToBytes(entry.pubkeyHex), Base64.NO_WRAP)
+            val x = Base64.encodeToString(hexToBytes(entry.x25519Hex), Base64.NO_WRAP)
+            if (db.contactDao().getContactByPublicKey(ed) != null ||
+                db.contactDao().getContactByX25519PublicKey(x) != null) continue
+            val old = db.groupPeerDao().getByGroupAndPubkey(groupIdHex, entry.pubkeyHex)
+            if (old != null && (old.messagingOnion != entry.onion || old.x25519PubkeyHex != entry.x25519Hex)) continue
             db.groupPeerDao().upsertPeer(GroupPeer(
                 groupId = groupIdHex,
                 pubkeyHex = entry.pubkeyHex,
@@ -1238,7 +1251,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
      */
     suspend fun handleRoutingRequest(groupIdHex: String, data: ByteArray, senderOnion: String) {
         // Minimal verification: check structure
-        if (data.size < 32 + 64 + 32) {
+        if (data.size != 32 + 64 + 32) {
             Log.w(TAG, "ROUTING_REQUEST too short: ${data.size} bytes")
             return
         }
@@ -1255,20 +1268,8 @@ class CrdtGroupManager private constructor(private val context: Context) {
 
         // Verify sender is group member
         val senderHex = bytesToHex(senderPubkey)
-        try {
-            ensureLoaded(groupIdHex)
-            val members = queryMembers(groupIdHex)
-            val senderMember = members.find { it.pubkeyHex == senderHex }
-            if (senderMember == null || !senderMember.accepted || senderMember.removed) {
-                Log.e(TAG, "ROUTING_REQUEST: sender ${senderHex.take(8)} is NOT active member — dropping")
-                return
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "ROUTING_REQUEST: membership check failed — dropping", e)
-            return
-        }
-
-        if (innerPayload.size < 32) return
+        val destination = authorizedRoute(groupIdHex, senderHex)?.onion ?: return
+        if (destination != senderOnion.trim().lowercase()) return
         val requestedPubkey = innerPayload.copyOfRange(0, 32)
         val isAllZeros = requestedPubkey.all { it == 0.toByte() }
 
@@ -1277,7 +1278,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
 
         if (isAllZeros) {
             // Send all known routing for this group
-            val allMembers = queryMembers(groupIdHex).filter { it.accepted && !it.removed }
+            val allMembers = queryMembers(groupIdHex).filter { it.active() }
             val localPubkeyHex = bytesToHex(keyManager.getSigningPublicKey())
             for (member in allMembers) {
                 if (member.pubkeyHex == senderHex) continue // don't send requester their own info
@@ -1306,6 +1307,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
             // Send routing for specific member
             val requestedHex = bytesToHex(requestedPubkey)
             val routing = resolveRouting(db, requestedHex, groupIdHex)
+            if (queryMembers(groupIdHex).none { it.pubkeyHex == requestedHex && it.active() }) return
             if (routing != null) {
                 val peer = db.groupPeerDao().getByGroupAndPubkey(groupIdHex, requestedHex)
                 entries.add(RoutingEntry(requestedHex, peer?.x25519PubkeyHex ?: "", routing.onion, routing.displayName))
@@ -1319,7 +1321,8 @@ class CrdtGroupManager private constructor(private val context: Context) {
 
         val responsePayload = packRoutingUpdate(groupIdHex, entries)
         try {
-            RustBridge.sendMessageBlob(senderOnion, responsePayload, 0x35.toByte())
+            if (authorizedRoute(groupIdHex, senderHex)?.onion != destination) return
+            RustBridge.sendMessageBlob(destination, responsePayload, 0x35.toByte())
             Log.i(TAG, "ROUTING_RESPONSE: sent ${entries.size} entries to ${senderHex.take(8)}")
         } catch (e: Exception) {
             Log.e(TAG, "ROUTING_RESPONSE: failed to send", e)
@@ -1561,7 +1564,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
                 .build()
 
             val notificationManager = context.getSystemService(android.app.NotificationManager::class.java)
-            notificationManager.notify(notificationId, notification)
+            if (!Discreet.handled(context,true)) notificationManager.notify(notificationId, notification)
 
             Log.i(TAG, "Group invite notification shown for $groupName (ID: $notificationId)")
         } catch (e: Exception) {
@@ -1582,7 +1585,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
     suspend fun requestSyncToAllPeers(groupId: String, limit: Int = 2048) {
         ensureSyncManagerInit()
         val db = getDatabase()
-        val members = queryMembers(groupId).filter { it.accepted && !it.removed }
+        val members = queryMembers(groupId).filter { it.active() }
         val localPubkeyHex = bytesToHex(keyManager.getSigningPublicKey())
 
         // Build per-author heads from our op log: max lamport per author.
@@ -1598,7 +1601,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
 
         for (m in members) {
             if (m.pubkeyHex == localPubkeyHex) continue
-            val routing = resolveRouting(db, m.pubkeyHex, groupId) ?: continue
+            val routing = authorizedRoute(groupId, m.pubkeyHex) ?: continue
             try {
                 val sessionId = secureRandom.nextLong()
                 val actionsJson = RustBridge.crdtSyncBuildHello(
@@ -1632,6 +1635,10 @@ class CrdtGroupManager private constructor(private val context: Context) {
         senderOnion: String?,
         senderPubkeyHex: String?
     ) {
+        val group = LegacyGroupAccess.groupId(wireType, body) ?: return
+        val signer = senderPubkeyHex ?: return
+        val pinned = authorizedRoute(group, signer) ?: return
+        if (senderOnion != pinned.onion) return
         ensureSyncManagerInit()
         val nowMs = System.currentTimeMillis()
         val actionsJson = try {
@@ -1642,7 +1649,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
         }
         // groupId is unknown at this layer; passing "" is OK — sync retries
         // are protocol-driven (HELLO timeout + new session), not pending-queue-driven.
-        executeSyncActions(actionsJson, groupId = "", peerOnion = senderOnion, peerPubkeyHex = senderPubkeyHex)
+        executeSyncActions(actionsJson, groupId = group, peerOnion = pinned.onion, peerPubkeyHex = signer)
     }
 
     /**
@@ -1652,6 +1659,8 @@ class CrdtGroupManager private constructor(private val context: Context) {
      * Returns length-prefixed packed ops (4-byte BE len + op bytes, repeated).
      */
     private suspend fun computeDeltaImpl(groupIdHex: String, headsJson: String): ByteArray {
+        requireLegacyGroup(groupIdHex)
+        if (!LegacyGroupAccess.settled(groupIdHex)) return ByteArray(0)
         val heads = parseHeadsJson(headsJson)
         val db = getDatabase()
         val allOps = db.crdtOpLogDao().getOpsForGroup(groupIdHex)
@@ -1694,12 +1703,12 @@ class CrdtGroupManager private constructor(private val context: Context) {
                     } catch (e: Throwable) {
                         Log.e(TAG, "SYNC SendFrame: bad base64", e); continue
                     }
-                    if (peerOnion.isNullOrEmpty()) {
-                        Log.w(TAG, "SYNC SendFrame skipped — no peer onion (group=${groupId.take(16)})")
-                        continue
-                    }
+                    val signer = peerPubkeyHex ?: continue
+                    if (LegacyGroupAccess.groupId(wireType.toInt(), bytes) != groupId) continue
+                    val pinned = authorizedRoute(groupId, signer) ?: continue
+                    if (pinned.onion != peerOnion) continue
                     try {
-                        val ok = RustBridge.sendMessageBlob(peerOnion, bytes, wireType)
+                        val ok = RustBridge.sendMessageBlob(pinned.onion, bytes, wireType)
                         if (!ok) {
                             if (!peerPubkeyHex.isNullOrEmpty()) {
                                 queuePendingDelivery(groupId, peerPubkeyHex, wireType, bytes)
@@ -1835,7 +1844,7 @@ class CrdtGroupManager private constructor(private val context: Context) {
         Log.i(TAG, "PROCESS_PENDING: ${allPending.size} deliveries for group ${groupId.take(16)}")
 
         for (delivery in allPending) {
-            val routing = resolveRouting(db, delivery.targetPubkeyHex, groupId)
+            val routing = retryRoute(db, delivery)
             if (routing == null) {
                 Log.w(TAG, "PROCESS_PENDING: no routing for ${delivery.targetPubkeyHex.take(8)} — skipping")
                 continue

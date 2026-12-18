@@ -75,6 +75,10 @@ class DevicePasswordActivity : AppCompatActivity() {
             }
 
             // Validate password complexity
+            if (com.securelegion.privacy.Discreet.collides(this, newPassword)) {
+                ThemedToast.show(this, "Choose a different password")
+                return@setOnClickListener
+            }
             val validation = PasswordValidator.validate(newPassword)
             if (!validation.isValid) {
                 ThemedToast.showLong(this, validation.errorMessage ?: "Invalid password")
@@ -183,6 +187,13 @@ class DevicePasswordActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        for (id in intArrayOf(R.id.currentPasswordInput, R.id.newPasswordInput, R.id.confirmPasswordInput)) {
+            findViewById<EditText>(id)?.text?.clear()
+        }
+        super.onStop()
     }
 
     private fun setupBackButton() {

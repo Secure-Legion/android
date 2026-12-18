@@ -207,8 +207,9 @@ class DeviceRosterExchange(
                 update.bindBlob(4, hash)
                 if (update.executeUpdateDelete() != 1) return false
                 db.setTransactionSuccessful()
-                return true
             } finally { db.endTransaction() }
+            com.securelegion.database.DeviceChatPqeEvidence.changed()
+            return true
         }
         db.beginTransaction()
         try {

@@ -77,6 +77,8 @@ release-keystore.jks
 solana-keystore.properties
 *.bat
 *.png
+!/app/src/main/res/drawable-nodpi/secure_calculator.png
+!/app/src/main/res/drawable-nodpi/secure_shield.png
 notification_*.png
 screenshot_*.png
 pixel6a.png

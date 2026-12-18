@@ -1,5 +1,6 @@
 package com.securelegion.services
 
+import com.securelegion.privacy.Discreet
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -120,6 +121,7 @@ internal object DirectMessageNotifications {
             .addAction(R.drawable.ic_send, "Reply", openChat(true))
             .setGroup("MESSAGES_$thread")
         if (!prefs.getBoolean("sound_enabled", true)) notification.setSilent(true)
+        if (Discreet.handled(context)) return ChatDeliveryTrace.Event.NOTIFICATIONS_DISABLED
         manager.notify(messageId, 1, notification.build())
         return ChatDeliveryTrace.Event.NOTIFICATION_POSTED
     }

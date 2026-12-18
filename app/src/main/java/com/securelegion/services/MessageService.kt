@@ -10,6 +10,8 @@ import com.securelegion.crypto.KeyManager
 import com.securelegion.crypto.NLx402Manager
 import com.securelegion.crypto.RustBridge
 import com.securelegion.database.SecureLegionDatabase
+import com.securelegion.database.commitDirectReceive
+import com.securelegion.database.entities.SkippedMessageKey
 import com.securelegion.database.DeviceRosterStore
 import com.securelegion.database.DeviceChatOutboundStore
 import com.securelegion.database.DeviceLegacyTextRelay
@@ -1042,12 +1044,10 @@ class MessageService(private val context: Context) {
 
             Log.d(TAG, "Sending voice to: ${contact.displayName} (${contact.messagingOnion})")
 
-            val voiceAccount = runCatching {
-                Base64.decode(contact.publicKeyBase64, Base64.NO_WRAP)
-            }.getOrNull()
+            val voiceAccount = Base64.decode(contact.publicKeyBase64, Base64.NO_WRAP)
+            require(voiceAccount.size == 32) { "Invalid pinned account" }
             val voiceRoster = DeviceRosterStore(database)
-            if (voiceAccount?.size == 32 &&
-                (voiceRoster.fetchSignedRoster(voiceAccount) != null || voiceRoster.expectsIndependentChat(voiceAccount))) {
+            if (voiceRoster.fetchSignedRoster(voiceAccount) != null || voiceRoster.expectsIndependentChat(voiceAccount)) {
                 require(durationSeconds in 1..600 && audioBytes.isNotEmpty() &&
                     audioBytes.size <= 5 * 1024 * 1024)
                 val body = ByteArray(4 + audioBytes.size)
@@ -1196,6 +1196,7 @@ class MessageService(private val context: Context) {
             Log.d(TAG, "Saving voice message to database (atomic with key update)...")
             val savedMessageId = database.withTransaction {
                 database.contactKeyChainDao().updateSendChainKey(
+                    expectedKey = keyChain.sendChainKeyBase64,
                     contactId = contactId,
                     newSendChainKeyBase64 = evolvedKeyBase64,
                     newSendCounter = newSendCounter,
@@ -1268,12 +1269,10 @@ class MessageService(private val context: Context) {
 
             Log.d(TAG, "Sending image to: ${contact.displayName} (${contact.messagingOnion})")
 
-            val imageAccount = runCatching {
-                Base64.decode(contact.publicKeyBase64, Base64.NO_WRAP)
-            }.getOrNull()
+            val imageAccount = Base64.decode(contact.publicKeyBase64, Base64.NO_WRAP)
+            require(imageAccount.size == 32) { "Invalid pinned account" }
             val imageRoster = DeviceRosterStore(database)
-            if (imageAccount?.size == 32 &&
-                (imageRoster.fetchSignedRoster(imageAccount) != null || imageRoster.expectsIndependentChat(imageAccount))) {
+            if (imageRoster.fetchSignedRoster(imageAccount) != null || imageRoster.expectsIndependentChat(imageAccount)) {
                 val body = Base64.decode(imageBase64, Base64.NO_WRAP)
                 try {
                     require(body.size in 1..4 * 1024 * 1024)
@@ -1412,6 +1411,7 @@ class MessageService(private val context: Context) {
             Log.d(TAG, "Saving image message to database (atomic with key update)...")
             val savedMessageId = database.withTransaction {
                 database.contactKeyChainDao().updateSendChainKey(
+                    expectedKey = keyChain.sendChainKeyBase64,
                     contactId = contactId,
                     newSendChainKeyBase64 = evolvedKeyBase64,
                     newSendCounter = newSendCounter,
@@ -1546,6 +1546,7 @@ class MessageService(private val context: Context) {
 
             val savedMessageId = database.withTransaction {
                 database.contactKeyChainDao().updateSendChainKey(
+                    expectedKey = keyChain.sendChainKeyBase64,
                     contactId = contactId,
                     newSendChainKeyBase64 = evolvedKeyBase64,
                     newSendCounter = newSendCounter,
@@ -1639,6 +1640,7 @@ class MessageService(private val context: Context) {
 
             // Persist evolved send chain key
             database.contactKeyChainDao().updateSendChainKey(
+                expectedKey = keyChain.sendChainKeyBase64,
                 contactId = contactId,
                 newSendChainKeyBase64 = android.util.Base64.encodeToString(encryptResult.evolvedChainKey, android.util.Base64.NO_WRAP),
                 newSendCounter = keyChain.sendCounter + 1,
@@ -1825,6 +1827,7 @@ class MessageService(private val context: Context) {
                 )
 
                 database.contactKeyChainDao().updateSendChainKey(
+                    expectedKey = keyChain.sendChainKeyBase64,
                     contactId = contactId,
                     newSendChainKeyBase64 = android.util.Base64.encodeToString(encrypted.evolvedChainKey, android.util.Base64.NO_WRAP),
                     newSendCounter = keyChain.sendCounter + 1,
@@ -1904,6 +1907,7 @@ class MessageService(private val context: Context) {
 
             // Persist evolved send chain key
             database.contactKeyChainDao().updateSendChainKey(
+                expectedKey = keyChain.sendChainKeyBase64,
                 contactId = contactId,
                 newSendChainKeyBase64 = android.util.Base64.encodeToString(result.evolvedChainKey, android.util.Base64.NO_WRAP),
                 newSendCounter = keyChain.sendCounter + 1,
@@ -1974,6 +1978,7 @@ class MessageService(private val context: Context) {
 
             // Persist evolved send chain key
             database.contactKeyChainDao().updateSendChainKey(
+                expectedKey = keyChain.sendChainKeyBase64,
                 contactId = contactId,
                 newSendChainKeyBase64 = android.util.Base64.encodeToString(result.evolvedChainKey, android.util.Base64.NO_WRAP),
                 newSendCounter = keyChain.sendCounter + 1,
@@ -2043,6 +2048,7 @@ class MessageService(private val context: Context) {
 
             // Persist evolved send chain key
             database.contactKeyChainDao().updateSendChainKey(
+                expectedKey = keyChain.sendChainKeyBase64,
                 contactId = contactId,
                 newSendChainKeyBase64 = android.util.Base64.encodeToString(encryptResult.evolvedChainKey, android.util.Base64.NO_WRAP),
                 newSendCounter = keyChain.sendCounter + 1,
@@ -2267,12 +2273,10 @@ class MessageService(private val context: Context) {
 
             Log.d(TAG, "Sending to: ${contact.displayName} (${contact.messagingOnion})")
 
-            val contactAccount = runCatching {
-                Base64.decode(contact.publicKeyBase64, Base64.NO_WRAP)
-            }.getOrNull()
+            val contactAccount = Base64.decode(contact.publicKeyBase64, Base64.NO_WRAP)
+            require(contactAccount.size == 32) { "Invalid pinned account" }
             val roster = DeviceRosterStore(database)
-            if (contactAccount?.size == 32 &&
-                (roster.fetchSignedRoster(contactAccount) != null || roster.expectsIndependentChat(contactAccount))) {
+            if (roster.fetchSignedRoster(contactAccount) != null || roster.expectsIndependentChat(contactAccount)) {
                 require(relay == null) { "Contact now uses independently authorized devices" }
                 require(!isEditMessage) { "C0 edit control is not available" }
                 val original = replyToMessageId?.let {
@@ -2485,6 +2489,7 @@ class MessageService(private val context: Context) {
                 if (relay != null) DeviceLegacyTextRelay.recordPrimary(database.openHelper.writableDatabase,
                     relay, roster, System.currentTimeMillis())
                 database.contactKeyChainDao().updateSendChainKey(
+                    expectedKey = keyChain.sendChainKeyBase64,
                     contactId = contactId,
                     newSendChainKeyBase64 = evolvedKeyBase64,
                     newSendCounter = newSendCounter,
@@ -2651,6 +2656,7 @@ class MessageService(private val context: Context) {
             Log.d(TAG, "Saving payment request to database (atomic with key update)...")
             val savedMessageId = database.withTransaction {
                 database.contactKeyChainDao().updateSendChainKey(
+                    expectedKey = keyChain.sendChainKeyBase64,
                     contactId = contactId,
                     newSendChainKeyBase64 = evolvedKeyBase64,
                     newSendCounter = newSendCounter,
@@ -2838,6 +2844,7 @@ class MessageService(private val context: Context) {
             // ATOMIC: Chain key update + message insert in one transaction (prevents CW2)
             val savedMessageId = database.withTransaction {
                 database.contactKeyChainDao().updateSendChainKey(
+                    expectedKey = keyChain.sendChainKeyBase64,
                     contactId = contactId,
                     newSendChainKeyBase64 = evolvedKeyBase64,
                     newSendCounter = newSendCounter,
@@ -2986,6 +2993,7 @@ class MessageService(private val context: Context) {
             // ATOMIC: Chain key update + message insert in one transaction (prevents CW2)
             val savedMessageId = database.withTransaction {
                 database.contactKeyChainDao().updateSendChainKey(
+                    expectedKey = keyChain.sendChainKeyBase64,
                     contactId = contactId,
                     newSendChainKeyBase64 = evolvedKeyBase64,
                     newSendCounter = newSendCounter,
@@ -3110,7 +3118,8 @@ class MessageService(private val context: Context) {
         voiceDuration: Int? = null,
         selfDestructAt: Long? = null,
         requiresReadReceipt: Boolean = true,
-        pingId: String? = null
+        pingId: String? = null,
+        senderSignature: ByteArray? = null
     ): Result<Message> = withContext(Dispatchers.IO) {
         try {
             Log.d(TAG, "Receiving $messageType message from: $senderOnionAddress")
@@ -3132,7 +3141,7 @@ class MessageService(private val context: Context) {
 
             // Get key chain for this contact (for progressive ephemeral key evolution)
             Log.d(TAG, "Decrypting message with skipped key support...")
-            val keyChain = KeyChainManager.getKeyChain(context, contact.id)
+            val keyChain = database.contactKeyChainDao().getKeyChainByContactId(contact.id)
             if (keyChain == null) {
                 Log.e(TAG, "DECRYPTION FAILED: Key chain not found for contact ${contact.id} (${contact.displayName})")
                 Log.e(TAG, "This contact was probably added before key chain support was implemented.")
@@ -3145,6 +3154,14 @@ class MessageService(private val context: Context) {
 
             // Wire format: [version:1][sequence:8][nonce:24][ciphertext][tag:16]
             val encryptedBytes = Base64.decode(encryptedData, Base64.NO_WRAP)
+            // Only a signature over this exact account ciphertext and successful chain
+            // decryption can promote this exchange. Relays, receipts and old rows cannot.
+            val proof = keyChain.exchangeFingerprint?.takeIf {
+                keyChain.hybridState == com.securelegion.crypto.HybridSession.PENDING &&
+                    senderSignature != null && senderSignature.size == 64 &&
+                    senderPublicKeyBase64 == contact.publicKeyBase64 &&
+                    RustBridge.verifySignature(encryptedBytes, senderSignature, senderPublicKey)
+            }
 
             // Extract sequence from wire format
             val messageSequence = if (encryptedBytes.size >= 9) {
@@ -3164,6 +3181,8 @@ class MessageService(private val context: Context) {
             val decryptedData: String
             val newReceiveCounter: Long
             val newReceiveChainKey: ByteArray
+            val skippedKeys = mutableListOf<SkippedMessageKey>()
+            var consumed: SkippedMessageKey? = null
 
             when {
                 // PATH 1: Past message (n < Nr) - check skipped keys table
@@ -3171,7 +3190,7 @@ class MessageService(private val context: Context) {
                     Log.d(TAG, "PAST MESSAGE: seq=$messageSequence < receiveCounter=$receiveCounter")
                     Log.d(TAG, "Checking skipped_message_keys table...")
 
-                    val skippedKey = database.skippedMessageKeyDao().getKey(contact.id, messageSequence)
+                    val skippedKey = database.skippedMessageKeyDao().getForChain(keyChain, messageSequence)
                     if (skippedKey == null) {
                         Log.e(TAG, "SKIPPED KEY NOT FOUND: seq=$messageSequence (too old or never skipped)")
                         return@withContext Result.failure(Exception("Message key not found - message too old"))
@@ -3188,9 +3207,7 @@ class MessageService(private val context: Context) {
 
                     decryptedData = plaintext
 
-                    // Delete used key immediately (forward secrecy)
-                    database.skippedMessageKeyDao().deleteKey(contact.id, messageSequence)
-                    Log.d(TAG, "Deleted used skipped key for seq=$messageSequence")
+                    consumed = skippedKey
 
                     // Chain key state unchanged (past message doesn't affect current state)
                     newReceiveCounter = receiveCounter
@@ -3209,7 +3226,6 @@ class MessageService(private val context: Context) {
                     Log.d(TAG, "Deriving ${messageSequence - receiveCounter} skipped message keys for gap [${receiveCounter}..${messageSequence - 1}]")
 
                     var currentChainKey = keyChain.receiveChainKeyBytes
-                    val skippedKeys = mutableListOf<com.securelegion.database.entities.SkippedMessageKey>()
 
                     // Derive and store message keys for skipped sequences [Nr..n-1]
                     for (seq in receiveCounter until messageSequence) {
@@ -3219,8 +3235,8 @@ class MessageService(private val context: Context) {
 
                         // Store skipped key for this sequence
                         skippedKeys.add(
-                            com.securelegion.database.entities.SkippedMessageKey(
-                                id = "${contact.id}_$seq",
+                            SkippedMessageKey(
+                                id = SkippedMessageKey.idFor(keyChain, seq),
                                 contactId = contact.id,
                                 sequence = seq,
                                 messageKey = messageKey,
@@ -3233,9 +3249,6 @@ class MessageService(private val context: Context) {
                             ?: throw Exception("Failed to evolve chain key at sequence $seq")
                     }
 
-                    // Bulk insert skipped keys
-                    database.skippedMessageKeyDao().insertAll(skippedKeys)
-                    Log.d(TAG, "Stored ${skippedKeys.size} skipped message keys")
 
                     // currentChainKey is now at sequence n (current message)
                     // Derive message key for current message
@@ -3285,10 +3298,6 @@ class MessageService(private val context: Context) {
                     Log.d(TAG, "Decrypted in-order message, updated receiveCounter=$newReceiveCounter")
                 }
             }
-
-            // DEFERRED: Chain key update is written atomically with insertMessage below
-            // to prevent CW4 crash window (key advanced but message not persisted).
-            val needsChainKeyUpdate = newReceiveCounter != receiveCounter
 
             // Extract nonce from wire format (bytes 9-32, after version and sequence)
             val nonce = encryptedBytes.sliceArray(9 until 33)
@@ -3555,15 +3564,8 @@ class MessageService(private val context: Context) {
 
                     // Profile updates consume a chain key sequence but are never saved to messages table.
                     // Commit the chain key update before returning.
-                    if (needsChainKeyUpdate) {
-                        database.contactKeyChainDao().updateReceiveChainKey(
-                            contactId = contact.id,
-                            newReceiveChainKeyBase64 = android.util.Base64.encodeToString(newReceiveChainKey, android.util.Base64.NO_WRAP),
-                            newReceiveCounter = newReceiveCounter,
-                            timestamp = System.currentTimeMillis()
-                        )
-                        Log.d(TAG, "Saved chain key state for profile update: receiveCounter=$newReceiveCounter")
-                    }
+                    database.commitDirectReceive(keyChain, newReceiveChainKey, newReceiveCounter,
+                        skippedKeys, consumed, signed = false, plaintext = decryptedData)
                     return@withContext Result.failure(Exception("Profile update processed"))
                 }
                 Message.MESSAGE_TYPE_REACTION -> {
@@ -3920,16 +3922,10 @@ class MessageService(private val context: Context) {
             // ATOMIC: Chain key update + message insert in one transaction (prevents CW4 crash window)
             // If process dies mid-transaction, SQLCipher rolls back BOTH writes on next open.
             val savedMessageId = database.withTransaction {
-                if (needsChainKeyUpdate) {
-                    database.contactKeyChainDao().updateReceiveChainKey(
-                        contactId = contact.id,
-                        newReceiveChainKeyBase64 = android.util.Base64.encodeToString(newReceiveChainKey, android.util.Base64.NO_WRAP),
-                        newReceiveCounter = newReceiveCounter,
-                        timestamp = System.currentTimeMillis()
-                    )
-                    Log.d(TAG, "Saved updated key chain state: receiveCounter=$newReceiveCounter")
-                }
-                database.messageDao().insertMessage(message)
+                val inserted = database.messageDao().insertMessage(message)
+                database.commitDirectReceive(keyChain, newReceiveChainKey, newReceiveCounter,
+                    skippedKeys, consumed, signed = inserted > 0 && proof != null, plaintext = decryptedData)
+                inserted
             }
 
             // Broadcast to MainActivity to refresh chat list preview (explicit broadcast)

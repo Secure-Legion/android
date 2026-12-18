@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:padding="18dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical">
+        <ImageButton android:id="@+id/backButton" android:layout_width="48dp" android:layout_height="48dp"
+            android:src="@drawable/ic_back_arrow" android:contentDescription="Back" />
+        <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
+        <ImageView android:layout_width="44dp" android:layout_height="44dp" android:padding="8dp"
+            android:src="@drawable/secure_shield" android:background="@drawable/secure_tile"/>
+    </LinearLayout>
+    <TextView android:id="@+id/titleText" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="14dp" android:fontFamily="@font/space_grotesk_bold" android:textSize="31sp" />
+    <TextView android:id="@+id/accountSubtitle" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="6dp" android:fontFamily="@font/poppins_regular" android:textSize="15sp" />
+</LinearLayout>

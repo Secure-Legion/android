@@ -21,6 +21,8 @@ import androidx.room.PrimaryKey
         Index(value = ["recipientOnion"], unique = false),
         Index(value = ["phase"], unique = false),
         Index(value = ["needsRetry"], unique = false),
+        Index(value = ["acceptanceId"], unique = true),
+        Index(value = ["acceptancePeer"], unique = true),
         Index(
             value = ["needsRetry", "isCompleted", "isFailed", "nextRetryAt", "leaseExpiresAt"],
             name = "index_pending_friend_requests_due"
@@ -135,7 +137,9 @@ data class PendingFriendRequest(
     val leaseToken: String? = null,
 
     /** Wall-clock time at which an abandoned claim may be recovered. */
-    val leaseExpiresAt: Long = 0
+    val leaseExpiresAt: Long = 0,
+    val acceptanceId: String? = null,
+    val acceptancePeer: String? = null
 ) {
     companion object {
         // Phase constants

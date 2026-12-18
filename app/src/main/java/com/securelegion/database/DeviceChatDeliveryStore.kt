@@ -92,6 +92,19 @@ internal object DeviceChatDeliveryStore {
             account_ed TEXT NOT NULL,message_id TEXT NOT NULL PRIMARY KEY)""")
         db.execSQL("""CREATE TABLE IF NOT EXISTS device_chat_known_rosters (account_ed TEXT NOT NULL PRIMARY KEY)""")
         db.execSQL("INSERT OR IGNORE INTO device_chat_known_rosters SELECT accountEd FROM device_rosters")
+        // A refresh clears acked while the new roster is in flight. Keep the route sticky.
+        // Older installations created this table lazily on the first roster exchange.
+        db.execSQL("""CREATE TABLE IF NOT EXISTS device_roster_contact_bootstrap (
+            owner_account TEXT NOT NULL,contact_account TEXT NOT NULL,onion TEXT NOT NULL,
+            roster_hash BLOB NOT NULL,next_try_at_ms INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,
+            acked INTEGER NOT NULL DEFAULT 0,ack_peer_device_id TEXT,PRIMARY KEY(owner_account,contact_account))""")
+        db.execSQL("""INSERT OR IGNORE INTO device_chat_known_rosters
+            SELECT contact_account FROM device_roster_contact_bootstrap WHERE acked=1""")
+        for (event in listOf("INSERT", "UPDATE")) {
+            db.execSQL("""CREATE TRIGGER IF NOT EXISTS device_chat_remember_bootstrap_$event
+                AFTER $event ON device_roster_contact_bootstrap WHEN NEW.acked=1 BEGIN
+                INSERT OR IGNORE INTO device_chat_known_rosters VALUES(NEW.contact_account); END""")
+        }
         db.execSQL("""CREATE TRIGGER IF NOT EXISTS device_chat_remember_roster AFTER INSERT ON device_rosters BEGIN
             INSERT OR IGNORE INTO device_chat_known_rosters VALUES(NEW.accountEd); END""")
         db.execSQL("""CREATE TABLE IF NOT EXISTS device_chat_waiting (

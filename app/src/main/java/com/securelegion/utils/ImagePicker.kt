@@ -109,12 +109,23 @@ object ImagePicker {
     /**
      * Decode Base64 image to Bitmap
      */
-    fun decodeBase64ToBitmap(base64: String?): Bitmap? {
+    internal fun thumbnail(bytes: ByteArray, edge: Int): Bitmap? {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)
+        val max = maxOf(opts.outHeight,opts.outWidth)
+        if (max <= 0) return null
+        opts.inJustDecodeBounds = false
+        opts.inSampleSize = 1
+        while (max / opts.inSampleSize > edge) opts.inSampleSize *= 2
+        return BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)
+    }
+
+    fun decodeBase64ToBitmap(base64: String?, edge: Int? = null): Bitmap? {
         if (base64.isNullOrEmpty()) return null
 
         return try {
             val bytes = Base64.decode(base64, Base64.NO_WRAP)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            if (edge == null) BitmapFactory.decodeByteArray(bytes, 0, bytes.size) else thumbnail(bytes,edge)
         } catch (e: Exception) {
             e.printStackTrace()
             null

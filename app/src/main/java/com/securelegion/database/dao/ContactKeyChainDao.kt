@@ -3,6 +3,16 @@ package com.securelegion.database.dao
 import androidx.room.*
 import com.securelegion.database.entities.ContactKeyChain
 
+private const val DIRECT_SESSION_FROM = """
+    FROM contacts AS c LEFT JOIN contact_key_chains AS k ON k.contactId = c.id
+    WHERE c.id > 0 AND (:contactId IS NULL OR c.id = :contactId)
+      AND c.friendshipStatus = :confirmed
+      AND c.solanaAddress != :support
+      AND c.torOnionAddress IS NOT :support AND c.messagingOnion IS NOT :support
+"""
+
+data class DirectSessionSource(@Embedded val row: DirectSessionRow, val peer: String, val blocked: Boolean)
+
 /**
  * Data Access Object for ContactKeyChain operations
  * Manages progressive ephemeral key evolution state for each contact
@@ -47,6 +57,28 @@ interface ContactKeyChainDao {
     @Query("SELECT * FROM contact_key_chains WHERE contactId = :contactId LIMIT 1")
     suspend fun getKeyChainByContactId(contactId: Long): ContactKeyChain?
 
+    @Query("""
+        SELECT c.id AS contactId, c.nickname, c.displayName,
+               k.id IS NOT NULL AS hasSession, k.hybridState AS evidence
+    """ + DIRECT_SESSION_FROM)
+    fun observeDirectSessions(
+        contactId: Long?,
+        confirmed: String = com.securelegion.database.entities.Contact.FRIENDSHIP_CONFIRMED,
+        support: String = com.securelegion.utils.SupportChatRepository.SUPPORT_CONTACT_ID
+    ): kotlinx.coroutines.flow.Flow<List<DirectSessionRow>>
+
+    // Synchronous so that both routes are evaluated on the same transaction thread.
+    @Query("""
+        SELECT c.id AS contactId, c.nickname, c.displayName,
+               k.id IS NOT NULL AS hasSession, k.hybridState AS evidence,
+               c.publicKeyBase64 AS peer, c.isBlocked AS blocked
+    """ + DIRECT_SESSION_FROM)
+    fun directSessionSources(
+        contactId: Long?,
+        confirmed: String = com.securelegion.database.entities.Contact.FRIENDSHIP_CONFIRMED,
+        support: String = com.securelegion.utils.SupportChatRepository.SUPPORT_CONTACT_ID
+    ): List<DirectSessionSource>
+
     /**
      * Update send chain key after sending a message
      * Atomically updates send chain key, send counter, and evolution timestamp
@@ -61,14 +93,23 @@ interface ContactKeyChainDao {
         SET sendChainKeyBase64 = :newSendChainKeyBase64,
             sendCounter = :newSendCounter,
             lastEvolutionTimestamp = :timestamp
-        WHERE contactId = :contactId
+        WHERE contactId = :contactId AND sendCounter = :newSendCounter - 1
+          AND sendChainKeyBase64 = :expectedKey
     """)
+    suspend fun advanceSend(contactId: Long, expectedKey: String, newSendChainKeyBase64: String,
+                            newSendCounter: Long, timestamp: Long): Int
+
     suspend fun updateSendChainKey(
         contactId: Long,
+        expectedKey: String,
         newSendChainKeyBase64: String,
         newSendCounter: Long,
         timestamp: Long
-    )
+    ) {
+        check(advanceSend(contactId, expectedKey, newSendChainKeyBase64, newSendCounter, timestamp) == 1) {
+            "Send chain changed during encryption"
+        }
+    }
 
     /**
      * Update receive chain key after receiving a message
@@ -76,22 +117,38 @@ interface ContactKeyChainDao {
      *
      * @param contactId Contact ID
      * @param newReceiveChainKeyBase64 Evolved receive chain key (Base64)
-     * @param newReceiveCounter Incremented receive counter
+     * @param newReceiveCounter Counter after decryption. A skipped key does not advance it.
      * @param timestamp Evolution timestamp
      */
     @Query("""
         UPDATE contact_key_chains
         SET receiveChainKeyBase64 = :newReceiveChainKeyBase64,
             receiveCounter = :newReceiveCounter,
-            lastEvolutionTimestamp = :timestamp
-        WHERE contactId = :contactId
+            lastEvolutionTimestamp = :timestamp,
+            hybridState = CASE WHEN :verifiedDirect AND hybridState = 1
+                AND length(exchangeFingerprint) > 0 THEN 2 ELSE hybridState END
+        WHERE contactId = :contactId AND receiveCounter = :expectedCounter
+          AND id = :chainId AND exchangeFingerprint IS :exchange
+          AND receiveChainKeyBase64 = :expectedKey
+          AND ((NOT :consumedSkipped AND :newReceiveCounter > receiveCounter) OR
+               (:consumedSkipped AND :newReceiveCounter = receiveCounter AND :newReceiveChainKeyBase64 = :expectedKey))
     """)
+    suspend fun advanceReceive(contactId: Long, expectedKey: String, expectedCounter: Long,
+        newReceiveChainKeyBase64: String, newReceiveCounter: Long, timestamp: Long,
+        chainId: Long, exchange: String?, verifiedDirect: Boolean, consumedSkipped: Boolean): Int
+
     suspend fun updateReceiveChainKey(
-        contactId: Long,
+        previous: ContactKeyChain,
         newReceiveChainKeyBase64: String,
         newReceiveCounter: Long,
-        timestamp: Long
-    )
+        timestamp: Long,
+        verifiedDirect: Boolean = false,
+        consumedSkipped: Boolean = false
+    ) {
+        check(advanceReceive(previous.contactId, previous.receiveChainKeyBase64, previous.receiveCounter,
+            newReceiveChainKeyBase64, newReceiveCounter, timestamp, previous.id,
+            previous.exchangeFingerprint, verifiedDirect, consumedSkipped) == 1) { "Receive chain changed during decryption" }
+    }
 
     /**
      * Get all key chains (for debugging/diagnostics)

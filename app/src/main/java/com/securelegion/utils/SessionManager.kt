@@ -3,7 +3,9 @@ package com.securelegion.utils
 import android.content.Context
 import android.util.Log
 import com.securelegion.services.TorService
-import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 
 /**
  * SessionManager - Tracks whether the app is currently unlocked
@@ -22,12 +24,13 @@ object SessionManager {
     // A cold process starts locked even during account creation and passwordless startup.
     // Only a session that actually requires authentication should show the reminder.
     internal enum class State { LOCKED, SIGN_IN_REQUIRED, UNLOCKED }
-    private val state = AtomicReference(State.LOCKED)
+    private val state = MutableStateFlow(State.LOCKED)
+    internal val changes = state.asStateFlow()
 
-    internal val needsSignIn: Boolean get() = state.get() == State.SIGN_IN_REQUIRED
+    internal val needsSignIn: Boolean get() = state.value == State.SIGN_IN_REQUIRED
 
     private fun transition(context: Context, next: State) {
-        val previous = state.getAndSet(next)
+        val previous = state.getAndUpdate { next }
         if (previous == next || (previous != State.SIGN_IN_REQUIRED && next != State.SIGN_IN_REQUIRED)) return
         try {
             TorService.refreshSessionNotification(context.applicationContext)
@@ -56,7 +59,7 @@ object SessionManager {
      * Returns true if user has authenticated and is using the app
      */
     fun isUnlocked(@Suppress("UNUSED_PARAMETER") context: Context): Boolean {
-        return state.get() == State.UNLOCKED
+        return state.value == State.UNLOCKED
     }
 
     /**

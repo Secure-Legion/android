@@ -4,7 +4,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#000000">
+    android:background="@color/surface_black">
 
     <ScrollView
         android:id="@+id/scrollView"
@@ -17,32 +17,25 @@
         <androidx.constraintlayout.widget.ConstraintLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingStart="32dp"
-        android:paddingEnd="32dp"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
         android:paddingTop="10dp"
         android:paddingBottom="100dp">
 
-        <!-- Title -->
-        <TextView
-            android:id="@+id/titleText"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Create account"
-            android:fontFamily="@font/space_grotesk_bold"
-            android:textSize="34sp"
-            android:textColor="#FFFFFF"
-            app:layout_constraintTop_toTopOf="parent"
-            app:layout_constraintStart_toStartOf="parent" />
+        <include layout="@layout/account_heading" android:id="@+id/accountHeader"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
 
         <!-- Username Input -->
         <androidx.constraintlayout.widget.ConstraintLayout
             android:id="@+id/usernameContainer"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="70dp"
+            android:layout_marginTop="24dp"
             android:background="@drawable/lock_password_input_bg"
             android:padding="16dp"
-            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/accountHeader"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintEnd_toEndOf="parent">
 
@@ -77,6 +70,8 @@
         <!-- Use custom password toggle -->
         <LinearLayout
             android:id="@+id/customPasswordToggleContainer"
+            android:paddingHorizontal="14dp"
+            android:minHeight="54dp"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
@@ -106,6 +101,8 @@
         <!-- Use biometric unlock toggle -->
         <LinearLayout
             android:id="@+id/biometricToggleContainer"
+            android:paddingHorizontal="14dp"
+            android:minHeight="54dp"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
@@ -283,7 +280,7 @@
                 android:id="@+id/createAccountButton"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:text="Create"
+                android:text="Create account"
                 android:textSize="16sp"
                 android:textColor="#000000"
                 android:fontFamily="@font/space_grotesk_bold"

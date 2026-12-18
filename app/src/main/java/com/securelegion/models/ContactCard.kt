@@ -112,28 +112,20 @@ data class ContactCard(
         fun fromJson(jsonString: String): ContactCard? {
             val json = JSONObject(jsonString)
 
-            // Parse Ed25519 public key from array
-            val pubKeyArray = json.getJSONArray("public_key")
-            val publicKey = ByteArray(pubKeyArray.length()) { i ->
-                pubKeyArray.getInt(i).toByte()
-            }
-
-            // Parse X25519 public key from array
-            val x25519KeyArray = json.getJSONArray("x25519_public_key")
-            val x25519PublicKey = ByteArray(x25519KeyArray.length()) { i ->
-                x25519KeyArray.getInt(i).toByte()
-            }
-
-            // Parse Kyber-1024 public key from array (with fallback for legacy cards)
-            val kyberPublicKey = if (json.has("kyber_public_key")) {
-                val kyberKeyArray = json.getJSONArray("kyber_public_key")
-                ByteArray(kyberKeyArray.length()) { i ->
-                    kyberKeyArray.getInt(i).toByte()
+            fun decodeKey(name: String, size: Int): ByteArray? {
+                val values = json.getJSONArray(name)
+                if (values.length() != size) return null
+                return ByteArray(size) { i ->
+                    val value = values.get(i) as? Int ?: return null
+                    if (value !in 0..255) return null
+                    value.toByte()
                 }
-            } else {
-                // Legacy card without Kyber key - use empty 1568-byte array as placeholder
-                ByteArray(1568)
             }
+            val publicKey = decodeKey("public_key", 32) ?: return null
+            val x25519PublicKey = decodeKey("x25519_public_key", 32) ?: return null
+            val kyberPublicKey = if (json.has("kyber_public_key")) {
+                decodeKey("kyber_public_key", 1568) ?: return null
+            } else ByteArray(0)
 
             // Parse new fields with fallback to legacy format
             val friendRequestOnion = json.optString("friend_request_onion", "")

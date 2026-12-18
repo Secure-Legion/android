@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="actionFav" type="id"/>
+    <item name="actionMute" type="id"/>
+    <item name="scanProfileQr" type="id"/>
+    <item name="shareProfileQr" type="id"/>
+</resources>

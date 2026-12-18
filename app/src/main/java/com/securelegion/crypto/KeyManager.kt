@@ -198,11 +198,14 @@ class KeyManager private constructor(context: Context) {
             kyberKeyPair = hybridPair
 
             // Store keys securely in encrypted preferences
-            storeKeyPair(ED25519_SIGNING_KEY_ALIAS, signingPair)
-            storeKeyPair(X25519_ENCRYPTION_KEY_ALIAS, encryptionPair)
-            storeKeyPair(KYBER_KEY_ALIAS, hybridPair)
-            storeKeyPair(HIDDEN_SERVICE_KEY_ALIAS, hiddenPair)
-            storeKeyPair(VOICE_ONION_ALIAS, voicePair)
+            verifyHybridPair(encryptionPair.privateKey, encryptionPair.publicKey, hybridPair.privateKey, hybridPair.publicKey)
+            storeKeyPairs(
+                ED25519_SIGNING_KEY_ALIAS to signingPair,
+                X25519_ENCRYPTION_KEY_ALIAS to encryptionPair,
+                KYBER_KEY_ALIAS to hybridPair,
+                HIDDEN_SERVICE_KEY_ALIAS to hiddenPair,
+                VOICE_ONION_ALIAS to voicePair
+            )
 
             // Keep the root seed only in mutable process memory until
             // setupAccountPassword() persists the password-wrapped form.
@@ -332,23 +335,59 @@ class KeyManager private constructor(context: Context) {
             ?: throw KeyManagerException("Kyber secret key not found. Initialize wallet first.")
     }
 
-    /**
-     * Safe nullable getter for Kyber-1024 public key.
-     * Returns null instead of throwing if key is not found.
-     * Use in paths that need graceful PQ fallback (e.g. KeyChainManager).
-     */
-    fun tryGetKyberPublicKey(): ByteArray? {
-        return getStoredKey("${KYBER_KEY_ALIAS}_public")
+    fun tryGetKyberPublicKey(): ByteArray? = getStoredKey("${KYBER_KEY_ALIAS}_public")
+
+    fun tryGetKyberSecretKey(): ByteArray? = getStoredKey("${KYBER_KEY_ALIAS}_private")
+
+    private fun setupKey(alias: String, size: Int): ByteArray {
+        if (appContext.getSystemService(android.os.UserManager::class.java)?.isUserUnlocked == false)
+            throw SetupFailure(SessionDecision.Reason.LOCKED)
+        val value = try {
+            encryptedPrefs.getString(alias, null)
+        } catch (e: Exception) {
+            val locked = generateSequence<Throwable>(e) { it.cause }.any {
+                it is android.security.keystore.UserNotAuthenticatedException
+            }
+            throw SetupFailure(if (locked) SessionDecision.Reason.LOCKED else SessionDecision.Reason.CORRUPT)
+        } ?: throw SetupFailure(SessionDecision.Reason.LOCAL_KEY)
+        if (value.length != size * 2 || value.any { it.digitToIntOrNull(16) == null })
+            throw SetupFailure(SessionDecision.Reason.CORRUPT)
+        return hexToBytes(value)
     }
 
-    /**
-     * Safe nullable getter for Kyber-1024 secret key.
-     * Returns null instead of throwing if key is not found.
-     * Use in paths that need graceful PQ fallback (e.g. KeyChainManager).
-     */
-    fun tryGetKyberSecretKey(): ByteArray? {
-        return getStoredKey("${KYBER_KEY_ALIAS}_private")
+    private fun verifyHybridPair(x: ByteArray, pub: ByteArray, kem: ByteArray, ek: ByteArray) {
+        fun corrupt(): Nothing = throw SetupFailure(SessionDecision.Reason.CORRUPT)
+        if (!HybridSession.nonzero(x, 32) || kem.size != 3168 ||
+            !RustBridge.validateHybridPeer(pub, ek) ||
+            !MessageDigest.isEqual(ek, kem.copyOfRange(1536, 3104)) ||
+            !MessageDigest.isEqual(x25519GetPublicKey(x), pub)) corrupt()
+        val test = RustBridge.hybridEncapsulate(pub, ek)
+        try {
+            if (test.size != 1664) corrupt()
+            val actual = RustBridge.hybridDecapsulate(x, kem, test.copyOfRange(64, 1664)) ?: corrupt()
+            val expected = test.copyOfRange(0, 64)
+            try {
+                if (!HybridSession.nonzero(actual, 64) || !MessageDigest.isEqual(expected, actual)) corrupt()
+            } finally { actual.fill(0); expected.fill(0) }
+        } finally { test.fill(0) }
     }
+
+    private inline fun <T> withSetupKeys(use: (ByteArray, ByteArray) -> T): T {
+        val x = setupKey("${X25519_ENCRYPTION_KEY_ALIAS}_private", 32)
+        try {
+            val kem = setupKey("${KYBER_KEY_ALIAS}_private", 3168)
+            try {
+                verifyHybridPair(x, setupKey("${X25519_ENCRYPTION_KEY_ALIAS}_public", 32),
+                    kem, setupKey("${KYBER_KEY_ALIAS}_public", 1568))
+                return use(x, kem)
+            } finally { kem.fill(0) }
+        } finally { x.fill(0) }
+    }
+
+    internal fun verifySetupKeys() = withSetupKeys { _, _ -> Unit }
+
+    internal fun decapsulateForSetup(response: ByteArray): ByteArray? =
+        withSetupKeys { x, kem -> RustBridge.hybridDecapsulate(x, kem, response) }
 
     /**
      * Get hidden service Ed25519 private key (32 bytes)
@@ -597,18 +636,12 @@ class KeyManager private constructor(context: Context) {
         messageDigest.update(seed)
         messageDigest.update("x25519".toByteArray())
         val x25519Seed = messageDigest.digest()
-
-        // Call Rust to generate full hybrid keypair
-        // Returns: [x25519_pub:32][x25519_sec:32][kyber_pub:1568][kyber_sec:3168]
-        val fullKeypair = RustBridge.generateHybridKEMKeypairFromSeed(x25519Seed)
-
-        // Extract only Kyber keys (skip first 64 bytes which are X25519 keys)
-        val kyberPublic = fullKeypair.copyOfRange(64, 64 + 1568)
-        val kyberSecret = fullKeypair.copyOfRange(64 + 1568, fullKeypair.size)
-
-        Log.d(TAG, "Derived Kyber-1024 keypair (public: ${kyberPublic.size} bytes, secret: ${kyberSecret.size} bytes)")
-
-        return KeyPair(kyberSecret, kyberPublic)
+        val full = try { RustBridge.generateHybridKEMKeypairFromSeed(x25519Seed) }
+            finally { x25519Seed.fill(0) }
+        try {
+            check(full.size == 4800)
+            return KeyPair(full.copyOfRange(1632, 4800), full.copyOfRange(64, 1632))
+        } finally { full.fill(0) }
     }
 
     /**
@@ -739,10 +772,23 @@ class KeyManager private constructor(context: Context) {
     /**
      * Store keypair in encrypted preferences
      */
-    private fun storeKeyPair(alias: String, keyPair: KeyPair) {
-        encryptedPrefs.edit {
-            putString("${alias}_private", bytesToHex(keyPair.privateKey))
-            putString("${alias}_public", bytesToHex(keyPair.publicKey))
+    private fun storeKeyPair(alias: String, keyPair: KeyPair) = storeKeyPairs(alias to keyPair)
+
+    private fun storeKeyPairs(vararg entries: Pair<String, KeyPair>) {
+        val editor = encryptedPrefs.edit()
+        for ((alias, pair) in entries) {
+            editor.putString("${alias}_private", bytesToHex(pair.privateKey))
+            editor.putString("${alias}_public", bytesToHex(pair.publicKey))
+        }
+        check(editor.commit()) { "Unable to persist account keys" }
+        for ((alias, pair) in entries) {
+            val restored = getStoredKey("${alias}_private")
+            try {
+                check(MessageDigest.isEqual(restored, pair.privateKey) &&
+                    MessageDigest.isEqual(getStoredKey("${alias}_public"), pair.publicKey)) {
+                    "Account key verification failed"
+                }
+            } finally { restored?.fill(0) }
         }
     }
 

@@ -4,11 +4,11 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    app:cardCornerRadius="8dp"
+    app:cardCornerRadius="20dp"
     app:cardElevation="0dp"
     app:cardBackgroundColor="#1A1A1A"
     app:strokeWidth="0dp"
-    android:layout_margin="2dp">
+    android:layout_margin="4dp">
 
     <ImageView
         android:id="@+id/mediaImage"

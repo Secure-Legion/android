@@ -125,6 +125,10 @@ class DuressPinActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
 
+            if (com.securelegion.privacy.Discreet.collides(this,pin)) {
+                ThemedToast.show(this, "Choose a different PIN")
+                return@setOnClickListener
+            }
             saveDuressPin(pin)
             ThemedToast.show(this, "Duress PIN saved successfully!")
             Log.i(TAG, "Duress PIN saved. Wipe on distress: ${wipePhoneSwitch.isChecked}")

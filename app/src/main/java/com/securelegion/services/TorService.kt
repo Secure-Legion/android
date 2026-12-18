@@ -1,6 +1,14 @@
 package com.securelegion.services
 
+import com.securelegion.privacy.Discreet
 import com.securelegion.BuildConfig
+import com.securelegion.crypto.HybridSession
+import com.securelegion.database.commitDirectReceive
+import com.securelegion.database.entities.SkippedMessageKey
+import com.securelegion.crypto.SetupFailure
+import com.securelegion.crypto.SessionDecision
+import com.securelegion.models.PendingFriendRequest as FriendSnapshot
+import com.securelegion.database.entities.PendingFriendRequest as FriendRetry
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -2391,11 +2399,11 @@ class TorService : Service() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(
                     NOTIFICATION_ID,
-                    notification,
+                    Discreet.foreground(this@TorService,notification),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                 )
             } else {
-                startForeground(NOTIFICATION_ID, notification)
+                startForeground(NOTIFICATION_ID, Discreet.foreground(this@TorService,notification))
             }
             Log.i(TAG, "startForeground() called immediately in onStartCommand")
             // A queued foreground start must be acknowledged even if the user just
@@ -3019,13 +3027,13 @@ class TorService : Service() {
             Log.d(TAG, "Using Android 14+ startForeground with SPECIAL_USE service type")
             startForeground(
                 NOTIFICATION_ID,
-                notification,
+                Discreet.foreground(this@TorService,notification),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             )
             Log.i(TAG, "startForeground called successfully (Android 14+, SPECIAL_USE)")
         } else {
             Log.d(TAG, "Using legacy startForeground")
-            startForeground(NOTIFICATION_ID, notification)
+            startForeground(NOTIFICATION_ID, Discreet.foreground(this@TorService,notification))
             Log.i(TAG, "startForeground called successfully (legacy)")
         }
 
@@ -4345,8 +4353,7 @@ class TorService : Service() {
 
     /**
      * Authenticate the decrypted Phase 2 using the sender key embedded in its encrypted frame.
-     * Signed wrappers are verified over their exact signed bytes; unsigned plain cards remain
-     * supported for the existing iOS compatibility path.
+     * Signed wrappers are verified over the exact bytes. Unsigned cards cannot start a session.
      */
     private fun parseAuthenticatedPhase2(
         decryptedJson: String,
@@ -4431,7 +4438,7 @@ class TorService : Service() {
                             requestNonce.isBlank() || requestNonce.length > 256) return null
                     }
                 } else {
-                    Log.w(TAG, "Unsigned legacy Phase 2 wrapper accepted")
+                    return null
                 }
 
                 contactCard = com.securelegion.models.ContactCard.fromJson(
@@ -4446,7 +4453,7 @@ class TorService : Service() {
                     )
                 }
             } else {
-                contactCard = com.securelegion.models.ContactCard.fromJson(decryptedJson)
+                return null
             }
         } catch (e: Exception) {
             Log.e(TAG, "Malformed Phase 2 payload - rejecting", e)
@@ -4627,49 +4634,8 @@ class TorService : Service() {
 
             Log.i(TAG, "Friend request accepted by: ${contactCard.displayName}")
 
-            val contactId = try {
-                withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val keyManager = com.securelegion.crypto.KeyManager.getInstance(this@TorService)
-                    val database = com.securelegion.database.SecureLegionDatabase.getInstance(
-                        this@TorService,
-                        keyManager.getDatabasePassphrase()
-                    )
-                    val stableContactId = upsertPendingContactPreservingId(database, contactCard)
-                        ?: throw IllegalStateException("Unable to persist authenticated Phase 2 identity")
-                    val ourMessagingOnion = torManager.getOnionAddress()
-                    val theirMessagingOnion = contactCard.messagingOnion
-                    if (ourMessagingOnion.isNullOrEmpty() || theirMessagingOnion.isNullOrEmpty()) {
-                        throw IllegalStateException("Cannot initialize Phase 2 keychain: missing onion address")
-                    } else if (kyberCiphertext != null) {
-                        com.securelegion.crypto.KeyChainManager.initializeKeyChain(
-                            context = this@TorService,
-                            contactId = stableContactId,
-                            theirX25519PublicKey = contactCard.x25519PublicKey,
-                            theirKyberPublicKey = contactCard.kyberPublicKey,
-                            ourMessagingOnion = ourMessagingOnion,
-                            theirMessagingOnion = theirMessagingOnion,
-                            kyberCiphertext = kyberCiphertext
-                        )
-                        Log.i(TAG, "Key chain initialized for ${contactCard.displayName} (quantum - decapsulated)")
-                    } else {
-                        // Legacy path without Kyber
-                        Log.w(TAG, "No Kyber ciphertext - key chain will be initialized without quantum parameters")
-                        com.securelegion.crypto.KeyChainManager.initializeKeyChain(
-                            context = this@TorService,
-                            contactId = stableContactId,
-                            theirX25519PublicKey = contactCard.x25519PublicKey,
-                            theirKyberPublicKey = contactCard.kyberPublicKey,
-                            ourMessagingOnion = ourMessagingOnion,
-                            theirMessagingOnion = theirMessagingOnion
-                        )
-                        Log.i(TAG, "Key chain initialized for ${contactCard.displayName} (legacy)")
-                    }
-                    stableContactId
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Phase 2 durable contact/keychain finalization failed; pending retained", e)
-                return false
-            }
+            val contactId = commitHybridSetup(matchedRequest, contactCard, authenticated, encryptedPayload)
+                ?: return false
 
             val phase3Attempt = persistAndSendPhase3Acknowledgment(
                 matchedRequest,
@@ -5037,76 +5003,7 @@ class TorService : Service() {
                 return false
             }
 
-            Log.i(TAG, "Phase 3 ACK decrypted successfully")
-            Log.i(TAG, "Friend request fully confirmed by: ${matchedContactCard.displayName}")
-
-            // Keep required finalization synchronous under friendRequestProcessingMutex. Pending
-            // state is removed only after the stable contact row and keychain both succeed.
-            try {
-                withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    // Confirm the pending contact created in Phase 2 (or add fresh if missing)
-                    val keyManager2 = com.securelegion.crypto.KeyManager.getInstance(this@TorService)
-                    val dbPassphrase2 = keyManager2.getDatabasePassphrase()
-                    val db = com.securelegion.database.SecureLegionDatabase.getInstance(this@TorService, dbPassphrase2)
-                    val contactId = upsertPendingContactPreservingId(db, matchedContactCard)
-                        ?: throw IllegalStateException("Unable to persist authenticated contact identity")
-
-                    // Extract precomputed shared secret from saved Phase 2 state
-                    val savedJson = org.json.JSONObject(matchedRequest.contactCardJson ?: "{}")
-                    val precomputedSharedSecret = if (savedJson.has("hybrid_shared_secret")) {
-                        val sharedSecretBase64 = savedJson.getString("hybrid_shared_secret")
-                        android.util.Base64.decode(sharedSecretBase64, android.util.Base64.NO_WRAP)
-                    } else null
-
-                    val torManager = com.securelegion.crypto.TorManager.getInstance(this@TorService)
-                    val ourMessagingOnion = torManager.getOnionAddress()
-                    val theirMessagingOnion = matchedContactCard.messagingOnion
-
-                    if (ourMessagingOnion.isNullOrEmpty() || theirMessagingOnion.isNullOrEmpty()) {
-                        throw IllegalStateException("Cannot initialize key chain: missing onion address")
-                    }
-
-                    if (precomputedSharedSecret != null) {
-                        // Device B path: Use shared secret from Phase 2 encapsulation
-                        com.securelegion.crypto.KeyChainManager.initializeKeyChain(
-                            context = this@TorService,
-                            contactId = contactId,
-                            theirX25519PublicKey = matchedContactCard.x25519PublicKey,
-                            theirKyberPublicKey = matchedContactCard.kyberPublicKey,
-                            ourMessagingOnion = ourMessagingOnion,
-                            theirMessagingOnion = theirMessagingOnion,
-                            precomputedSharedSecret = precomputedSharedSecret
-                        )
-                        Log.i(TAG, "Key chain initialized for ${matchedContactCard.displayName} (quantum - precomputed secret)")
-                    } else {
-                        // Legacy path without quantum parameters
-                        Log.w(TAG, "No precomputed shared secret - initializing key chain in legacy mode")
-                        com.securelegion.crypto.KeyChainManager.initializeKeyChain(
-                            context = this@TorService,
-                            contactId = contactId,
-                            theirX25519PublicKey = matchedContactCard.x25519PublicKey,
-                            theirKyberPublicKey = matchedContactCard.kyberPublicKey,
-                            ourMessagingOnion = ourMessagingOnion,
-                            theirMessagingOnion = theirMessagingOnion
-                        )
-                        Log.i(TAG, "Key chain initialized for ${matchedContactCard.displayName} (legacy)")
-                    }
-
-                    val durableContact = db.contactDao().getContactById(contactId)
-                        ?: throw IllegalStateException("Stable contact disappeared before confirmation")
-                    if (durableContact.friendshipStatus != com.securelegion.database.entities.Contact.FRIENDSHIP_CONFIRMED) {
-                        db.contactDao().updateContact(
-                            durableContact.copy(
-                                friendshipStatus = com.securelegion.database.entities.Contact.FRIENDSHIP_CONFIRMED
-                            )
-                        )
-                    }
-                    Log.i(TAG, "Phase 3 confirmed stable contact ID=$contactId after keychain initialization")
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Phase 3 durable finalization failed; pending request retained", e)
-                return false
-            }
+            if (commitHybridSetup(matchedRequest, matchedContactCard) == null) return false
 
             if (!completePendingRetryExact(matchedRequest)) {
                 Log.e(TAG, "Phase 3 finalized locally but exact durable retry cleanup failed")
@@ -5158,6 +5055,83 @@ class TorService : Service() {
             Log.e(TAG, "Error processing Phase 3 acknowledgment", e)
             return false
         }
+    }
+
+    /** No socket, ACK, or recovery side effects until both contact and chain have committed. */
+    private suspend fun commitHybridSetup(
+        request: FriendSnapshot,
+        peer: com.securelegion.models.ContactCard,
+        phase2: AuthenticatedPhase2Payload? = null,
+        payload: ByteArray? = null
+    ): Long? = withContext(Dispatchers.IO) {
+        val rowId = getSharedPreferences(FRIEND_RETRY_PREFS, MODE_PRIVATE).getLong(request.id, -1L)
+        if (rowId <= 0L) return@withContext null
+        val keys = KeyManager.getInstance(this@TorService)
+        val db = com.securelegion.database.SecureLegionDatabase.getInstance(
+            this@TorService, keys.getDatabasePassphrase())
+        val dao = db.pendingFriendRequestDao()
+        val expected = if (phase2 != null) FriendRetry.PHASE_1_SENT else FriendRetry.PHASE_2_SENT
+        val contactId = try {
+            db.withTransaction {
+                val row = dao.getById(rowId) ?: return@withTransaction null
+                if (row.isCompleted || row.isFailed || row.phase != expected ||
+                    row.direction != FriendRetry.DIRECTION_OUTGOING) return@withTransaction null
+                val ourOnion = keys.getMessagingOnion()?.takeIf { it.isNotBlank() }
+                    ?: throw SetupFailure(SessionDecision.Reason.LOCAL_KEY)
+                if (peer.messagingOnion.isBlank() || peer.messagingOnion == ourOnion ||
+                    !RustBridge.validateHybridPeer(peer.x25519PublicKey, peer.kyberPublicKey))
+                    throw SetupFailure(SessionDecision.Reason.PEER_KEY)
+                HybridFriendAcceptance.checkPins(db, peer)
+                val (exchange, saved) = if (phase2 != null) {
+                    val envelope = row.phase1PayloadJson?.let { FriendRequestEnvelope.parse(it) }
+                        ?: return@withTransaction null
+                    val exact = selectExactPhase2Candidate(peer.friendRequestOnion, peer.inviteToken,
+                        listOf(Phase2PendingCandidate(request, row.recipientOnion, envelope.inviteToken, envelope.nonce)),
+                        phase2.requestNonce, phase2.requestToken)
+                    if (exact !is Phase2CandidateSelection.Matched) return@withTransaction null
+                    if (!HybridSession.validResponse(phase2.kyberCiphertext))
+                        throw SetupFailure(SessionDecision.Reason.RESPONSE)
+                    friendRequestPayloadFingerprint(requireNotNull(payload)) to null
+                } else {
+                    HybridFriendAcceptance.recover(row, request, peer)
+                }
+                try {
+                    val id = upsertPendingContactPreservingId(db, peer)
+                        ?: throw SetupFailure(SessionDecision.Reason.PIN_CONFLICT)
+                    when (val decision = com.securelegion.crypto.KeyChainManager.initializeKeyChain(
+                        db, keys, id, peer, ourOnion, request.id + "/" + exchange, phase2?.kyberCiphertext, saved
+                    )) {
+                        is SessionDecision.Missing -> throw SetupFailure(decision.reason)
+                        is SessionDecision.LocalFailure -> throw SetupFailure(decision.reason)
+                        SessionDecision.Existing, SessionDecision.HybridConfirmed, SessionDecision.HybridPending -> Unit
+                    }
+                    if (phase2 == null) {
+                        val contact = checkNotNull(db.contactDao().getContactById(id))
+                        db.contactDao().updateContact(contact.copy(
+                            friendshipStatus = com.securelegion.database.entities.Contact.FRIENDSHIP_CONFIRMED))
+                        dao.deleteById(row.id)
+                    }
+                    id
+                } finally { saved?.fill(0) }
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (failure: SetupFailure) {
+            // A stale callback cannot fail a newer phase or a completed exchange.
+            val retry = failure.reason == SessionDecision.Reason.LOCKED
+            if (dao.pauseSetup(rowId, expected, !retry) == 1) {
+                updatePendingRequestStatus(this@TorService, request.id,
+                    if (retry) FriendSnapshot.STATUS_FAILED else FriendSnapshot.STATUS_SETUP_FAILED)
+                sendBroadcast(Intent("com.securelegion.FRIEND_REQUEST_STATUS_CHANGED").setPackage(packageName))
+            }
+            Log.w(TAG, "Secure setup deferred: ${failure.reason}")
+            null
+        } catch (_: Exception) {
+            Log.w(TAG, "Secure setup did not commit. Request retained.")
+            null
+        } ?: return@withContext null
+        runCatching { ContactListSyncService.getInstance(this@TorService).maybeRequestRecovery(peer.messagingOnion) }
+        contactId
     }
 
     /**
@@ -5213,9 +5187,6 @@ class TorService : Service() {
         val insertedId = dao.insertContactIfAbsent(pendingContact)
         if (insertedId > 0L) {
             Log.i(TAG, "Friend finalization inserted stable pending contact ID=$insertedId")
-            com.securelegion.services.ContactListSyncService
-                .getInstance(this@TorService)
-                .maybeRequestRecovery(pendingContact.messagingOnion)
             return insertedId
         }
 
@@ -5240,6 +5211,18 @@ class TorService : Service() {
                 val database = com.securelegion.database.SecureLegionDatabase.getInstance(this@TorService, dbPassphrase)
                 val retryDao = database.pendingFriendRequestDao()
                 val replayCutoff = System.currentTimeMillis() - PHASE3_REPLAY_TTL_MS
+                retryDao.expireAcceptances(replayCutoff)
+                for (request in loadPendingFriendRequestSnapshots()) {
+                    if (request.direction != FriendSnapshot.DIRECTION_OUTGOING) continue
+                    val saved = retryDao.acceptance(request.id) ?: continue
+                    if (saved.isFailed && saved.acceptancePeer == null) {
+                        updatePendingRequestStatus(this@TorService, request.id, FriendSnapshot.STATUS_SETUP_FAILED)
+                    } else if (saved.nextRetryAt == Long.MAX_VALUE && !saved.isFailed && !saved.isCompleted &&
+                        saved.contactCardJson == request.contactCardJson &&
+                        getSharedPreferences(FRIEND_RETRY_PREFS, MODE_PRIVATE).getLong(request.id, -1L) == saved.id) {
+                        retryDao.makeDueForManualRetry(saved.id, System.currentTimeMillis())
+                    }
+                }
                 val expiredTombstones = retryDao.deleteExpiredCompletedPhase3(replayCutoff)
                 val surplusTombstones = retryDao.deleteCompletedPhase3BeyondLimit(
                     PHASE3_REPLAY_MAX_ROWS
@@ -6756,10 +6739,18 @@ class TorService : Service() {
                     .joinToString("") { "%02x".format(it) }
                 val rest = crdtBody.copyOfRange(CRDT_GROUP_ID_LEN, crdtBody.size)
 
+                if (wireType == 0x35 || wireType == 0x36) {
+                    // The inner routing signature omits the group. Bind it to the complete outer body.
+                    if (rest.size < 96) return
+                    val signer = rest.copyOfRange(0, 32)
+                    val trailer = encryptedMessageWire.copyOfRange(encryptedMessageWire.size - 64, encryptedMessageWire.size)
+                    if (!RustBridge.verifySignature(crdtBody, trailer, signer)) return
+                }
                 when (wireType) {
                     0x30 -> {
                         // CRDT_OPS: apply ops + notify UI
                         Log.i(TAG, "CRDT_OPS intercepted: group=${groupIdHex.take(16)}... payload=${rest.size} bytes")
+                        LegacyGroupAccess.begin(groupIdHex)
                         serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                             try {
                                 val mgr = CrdtGroupManager.getInstance(this@TorService)
@@ -6785,7 +6776,7 @@ class TorService : Service() {
                             } catch (e: Exception) {
                                 Log.e(TAG, "Error processing CRDT_OPS", e)
                             }
-                        }
+                        }.invokeOnCompletion { LegacyGroupAccess.finish(groupIdHex) }
                     }
                     0x35 -> {
                         // ROUTING_UPDATE: store peer routing entries + flush pending deliveries
@@ -7047,7 +7038,7 @@ class TorService : Service() {
 
             // Get key chain for progressive ephemeral key evolution
             val keyChain = kotlinx.coroutines.runBlocking {
-                com.securelegion.crypto.KeyChainManager.getKeyChain(this@TorService, contact.id)
+                database.contactKeyChainDao().getKeyChainByContactId(contact.id)
             }
 
             if (keyChain == null) {
@@ -7078,7 +7069,7 @@ class TorService : Service() {
             val decryptResult = kotlinx.coroutines.runBlocking {
                 receiveMutex.withLock {
                     // Re-load key chain inside mutex to get latest counter
-                    val freshKeyChain = com.securelegion.crypto.KeyChainManager.getKeyChain(this@TorService, contact.id)
+                    val freshKeyChain = database.contactKeyChainDao().getKeyChainByContactId(contact.id)
                     if (freshKeyChain == null) {
                         Log.e(TAG, "Key chain disappeared while waiting for mutex")
                         return@withLock null
@@ -7110,15 +7101,14 @@ class TorService : Service() {
                     var usedCounter: Long = expected
                     var evolvedReceiveKey: ByteArray? = null
                     var shouldUpdateReceiveCounter = false
-                    val keyMgrForUpdate = com.securelegion.crypto.KeyManager.getInstance(this@TorService)
-                    val dbPassphraseForUpdate = keyMgrForUpdate.getDatabasePassphrase()
-                    val databaseForUpdate = com.securelegion.database.SecureLegionDatabase.getInstance(this@TorService, dbPassphraseForUpdate)
+                    val skippedKeys = mutableListOf<SkippedMessageKey>()
+                    var consumed: SkippedMessageKey? = null
 
                     if (messageSequence != null) {
                         when {
                             messageSequence < expected -> {
                                 Log.d(TAG, "PAST MESSAGE: seq=$messageSequence < receiveCounter=$expected; checking skipped key table")
-                                val skippedKey = databaseForUpdate.skippedMessageKeyDao().getKey(contact.id, messageSequence)
+                                val skippedKey = database.skippedMessageKeyDao().getForChain(freshKeyChain, messageSequence)
                                 if (skippedKey == null) {
                                     Log.e(TAG, "SKIPPED KEY NOT FOUND: seq=$messageSequence for contact ${contact.id}")
                                     return@withLock Triple<RustBridge.DecryptionResult?, Long, ByteArray?>(null, expected, null)
@@ -7133,7 +7123,7 @@ class TorService : Service() {
                                     Log.e(TAG, "DECRYPTION FAILED with skipped key seq=$messageSequence")
                                     return@withLock Triple<RustBridge.DecryptionResult?, Long, ByteArray?>(null, expected, null)
                                 }
-                                databaseForUpdate.skippedMessageKeyDao().deleteKey(contact.id, messageSequence)
+                                consumed = skippedKey
                                 decryptedResult = RustBridge.DecryptionResult(plaintext, freshReceiveChainKey)
                                 usedCounter = messageSequence
                                 Log.i(TAG, "Out-of-order past message decrypted with stored skipped key seq=$messageSequence")
@@ -7147,7 +7137,6 @@ class TorService : Service() {
                             messageSequence > expected -> {
                                 Log.w(TAG, "FUTURE MESSAGE: seq=$messageSequence > expected=$expected; storing skipped keys for gap ${messageSequence - expected}")
                                 var currentChainKey = freshReceiveChainKey
-                                val skippedKeys = mutableListOf<com.securelegion.database.entities.SkippedMessageKey>()
                                 for (seq in expected until messageSequence) {
                                     val skippedMessageKey = try {
                                         RustBridge.deriveMessageKey(currentChainKey)
@@ -7156,8 +7145,8 @@ class TorService : Service() {
                                         return@withLock Triple<RustBridge.DecryptionResult?, Long, ByteArray?>(null, expected, null)
                                     }
                                     skippedKeys.add(
-                                        com.securelegion.database.entities.SkippedMessageKey(
-                                            id = "${contact.id}_$seq",
+                                        SkippedMessageKey(
+                                            id = SkippedMessageKey.idFor(freshKeyChain, seq),
                                             contactId = contact.id,
                                             sequence = seq,
                                             messageKey = skippedMessageKey,
@@ -7170,10 +7159,6 @@ class TorService : Service() {
                                         Log.e(TAG, "Failed to evolve receive chain while storing skipped seq=$seq", e)
                                         return@withLock Triple<RustBridge.DecryptionResult?, Long, ByteArray?>(null, expected, null)
                                     }
-                                }
-                                if (skippedKeys.isNotEmpty()) {
-                                    databaseForUpdate.skippedMessageKeyDao().insertAll(skippedKeys)
-                                    Log.i(TAG, "Stored ${skippedKeys.size} skipped receive keys for contact ${contact.id}")
                                 }
 
                                 val currentMessageKey = try {
@@ -7189,7 +7174,7 @@ class TorService : Service() {
                                     null
                                 }
                                 if (plaintext == null) {
-                                    Log.e(TAG, "DECRYPTION FAILED for future seq=$messageSequence after storing skipped keys")
+                                    Log.e(TAG, "Future message decryption failed. Receive state unchanged.")
                                     return@withLock Triple<RustBridge.DecryptionResult?, Long, ByteArray?>(null, expected, null)
                                 }
                                 val evolvedKey = try {
@@ -7248,22 +7233,13 @@ class TorService : Service() {
                         return@withLock Triple<RustBridge.DecryptionResult?, Long, ByteArray?>(null, expected, null)
                     }
 
-                    if (shouldUpdateReceiveCounter) {
-                        val newCounter = usedCounter + 1
-                        val evolvedKey = evolvedReceiveKey ?: decryptedResult.evolvedChainKey
-                        databaseForUpdate.contactKeyChainDao().updateReceiveChainKey(
-                            contactId = contact.id,
-                            newReceiveChainKeyBase64 = android.util.Base64.encodeToString(evolvedKey, android.util.Base64.NO_WRAP),
-                            newReceiveCounter = newCounter,
-                            timestamp = System.currentTimeMillis()
+                    if (shouldUpdateReceiveCounter || consumed != null) {
+                        database.commitDirectReceive(
+                            freshKeyChain, evolvedReceiveKey ?: decryptedResult.evolvedChainKey,
+                            if (shouldUpdateReceiveCounter) usedCounter + 1 else expected,
+                            skippedKeys, consumed, signed = signatureBytes != null,
+                            plaintext = decryptedResult.plaintext
                         )
-
-                        val verifyKeyChain = databaseForUpdate.contactKeyChainDao().getKeyChainByContactId(contact.id)
-                        if (verifyKeyChain?.receiveCounter != newCounter) {
-                            Log.e(TAG, "CRITICAL: Counter update failed! Expected $newCounter, got ${verifyKeyChain?.receiveCounter}")
-                        } else {
-                            Log.d(TAG, "Counter updated: $expected -> $newCounter (used: $usedCounter)")
-                        }
                     }
 
                     Triple(decryptedResult, usedCounter, evolvedReceiveKey)
@@ -8140,7 +8116,7 @@ class TorService : Service() {
                 .build()
 
             val notificationManager = getSystemService(android.app.NotificationManager::class.java)
-            notificationManager.notify(friendRequestNotificationId, notification)
+            if (!Discreet.handled(this@TorService,true)) notificationManager.notify(friendRequestNotificationId, notification)
 
             Log.i(TAG, "Friend request notification shown for $senderName (ID: $friendRequestNotificationId)")
         } catch (e: Exception) {
@@ -8196,7 +8172,7 @@ class TorService : Service() {
                 .build()
 
             val notificationManager = getSystemService(android.app.NotificationManager::class.java)
-            notificationManager.notify(acceptedNotificationId, notification)
+            if (!Discreet.handled(this@TorService,true)) notificationManager.notify(acceptedNotificationId, notification)
 
             Log.i(TAG, "Friend request accepted notification shown for $contactName (ID: $acceptedNotificationId)")
         } catch (e: Exception) {
@@ -8509,7 +8485,7 @@ class TorService : Service() {
             .build()
 
         val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(9999, notification) // Fixed ID — one notification for all pending pings
+        if (!Discreet.handled(this@TorService,true)) nm.notify(9999, notification) // Fixed ID — one notification for all pending pings
     }
 
     /**
@@ -8855,7 +8831,7 @@ class TorService : Service() {
             .build()
 
         val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager.notify(messageNotificationId, notification)
+        if (!Discreet.handled(this@TorService,true)) notificationManager.notify(messageNotificationId, notification)
 
         Log.i(TAG, "Group notification shown for $groupName (ID: $messageNotificationId)")
     }
@@ -8938,7 +8914,7 @@ class TorService : Service() {
         // Recreate the notification and reattach to foreground
         val notification = createNotification(status)
         try {
-            startForeground(NOTIFICATION_ID, notification)
+            startForeground(NOTIFICATION_ID, Discreet.foreground(this@TorService,notification))
             Log.i(TAG, "Notification recreated - service remains active")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to recreate notification", e)
@@ -9091,7 +9067,7 @@ class TorService : Service() {
         if (isUserDisabled(this)) return
         val notification = createNotification(status)
         val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager.notify(NOTIFICATION_ID, notification)
+        notificationManager.notify(NOTIFICATION_ID, Discreet.foreground(this@TorService, notification))
     }
 
     /**

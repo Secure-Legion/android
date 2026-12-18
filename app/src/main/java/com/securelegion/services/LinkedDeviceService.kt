@@ -1,5 +1,6 @@
 package com.securelegion.services
 
+import com.securelegion.privacy.Discreet
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -49,7 +50,7 @@ internal class LinkedDeviceService : Service() {
             .setContentText("Connecting secure device sync")
             .setContentIntent(open)
             .setOngoing(true).build()
-        startForeground(NOTIFICATION_ID, notification)
+        startForeground(NOTIFICATION_ID, Discreet.foreground(this@LinkedDeviceService,notification))
         if (!started) {
             started = true
             startup = scope.launch {
@@ -59,7 +60,7 @@ internal class LinkedDeviceService : Service() {
                     val runtime = DeviceRosterRuntime(this@LinkedDeviceService)
                     rosterRuntime = runtime
                     runtime.start(scope, directArti = true)
-                    notifications.notify(NOTIFICATION_ID,
+                    if (!Discreet.active(this@LinkedDeviceService)) notifications.notify(NOTIFICATION_ID,
                         Notification.Builder(this@LinkedDeviceService, CHANNEL)
                             .setSmallIcon(com.securelegion.R.mipmap.ic_launcher_secure)
                             .setContentTitle("Secure Legion linked device")

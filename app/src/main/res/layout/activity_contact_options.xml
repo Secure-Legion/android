@@ -1,386 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout
-    xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@color/surface_black">
-
-    <!-- Header -->
-    <LinearLayout
-        android:id="@+id/header"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingStart="20dp"
-        android:paddingEnd="20dp"
-        android:paddingTop="16dp"
-        android:paddingBottom="8dp"
-        android:background="@color/header_bg"
-        android:fitsSystemWindows="true"
-        app:layout_constraintTop_toTopOf="parent">
-
-        <!-- Back Button -->
-        <FrameLayout
-            android:id="@+id/backButton"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
-            android:background="@drawable/top_icon_bg_solid"
-            android:clickable="true"
-            android:focusable="true">
-
-            <ImageView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
-                android:layout_gravity="center"
-                android:src="@drawable/ic_back_arrow"
-                app:tint="#FFFFFF"
-                android:contentDescription="Back" />
-
-        </FrameLayout>
-
-    </LinearLayout>
-
-    <!-- Scrollable Content -->
-    <androidx.core.widget.NestedScrollView
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:fillViewport="true"
-        app:layout_constraintTop_toBottomOf="@id/header"
-        app:layout_constraintBottom_toBottomOf="parent">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:gravity="center_horizontal">
-
-            <!-- Profile Picture (uses AvatarView to show initial) -->
-            <com.securelegion.views.AvatarView
-                android:id="@+id/profilePicture"
-                android:layout_width="120dp"
-                android:layout_height="120dp"
-                android:layout_marginTop="16dp"
-                android:layout_marginBottom="12dp"
-                android:contentDescription="Profile Picture" />
-
-            <!-- Nickname (shown large when set) -->
-            <TextView
-                android:id="@+id/contactNickname"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textSize="26sp"
-                android:textColor="@color/text_primary"
-                android:fontFamily="@font/space_grotesk_bold"
-                android:visibility="gone" />
-
-            <!-- Username -->
-            <TextView
-                android:id="@+id/contactName"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@WIZARD"
-                android:textSize="26sp"
-                android:textColor="@color/text_primary"
-                android:fontFamily="@font/space_grotesk_bold" />
-
-            <!-- Set/Edit Nickname button -->
-            <TextView
-                android:id="@+id/editNicknameButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Set Nickname"
-                android:textSize="11sp"
-                android:textColor="@color/text_muted"
-                android:fontFamily="@font/poppins_medium"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:paddingTop="5dp"
-                android:paddingBottom="5dp"
-                android:layout_marginTop="4dp"
-                android:layout_marginBottom="20dp"
-                android:background="@drawable/set_nickname_bg"
-                android:clickable="true"
-                android:focusable="true" />
-
-            <!-- Action Buttons Row — 5 boxes with icon + text INSIDE -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:paddingStart="24dp"
-                android:paddingEnd="24dp"
-                android:layout_marginBottom="24dp">
-
-                <!-- Message -->
-                <LinearLayout
-                    android:id="@+id/actionMessage"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginEnd="6dp"
-                    android:orientation="vertical"
-                    android:gravity="center"
-                    android:background="@drawable/action_button_bg"
-                    android:paddingTop="12dp"
-                    android:paddingBottom="8dp"
-                    android:clickable="true"
-                    android:focusable="true">
-
-                    <ImageView
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:src="@drawable/ic_nav_chat"
-                        app:tint="#FFFFFF"
-                        android:contentDescription="Message" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="message"
-                        android:textSize="9sp"
-                        android:textColor="#FFFFFF"
-                        android:fontFamily="@font/poppins_medium"
-                        android:layout_marginTop="4dp" />
-
-                </LinearLayout>
-
-                <!-- Mute -->
-                <LinearLayout
-                    android:id="@+id/actionMute"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginEnd="6dp"
-                    android:orientation="vertical"
-                    android:gravity="center"
-                    android:background="@drawable/action_button_bg"
-                    android:paddingTop="12dp"
-                    android:paddingBottom="8dp"
-                    android:clickable="true"
-                    android:focusable="true">
-
-                    <ImageView
-                        android:id="@+id/muteIcon"
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:src="@drawable/ic_speaker_off"
-                        app:tint="#FFFFFF"
-                        android:contentDescription="Mute" />
-
-                    <TextView
-                        android:id="@+id/muteLabel"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="mute"
-                        android:textSize="9sp"
-                        android:textColor="#FFFFFF"
-                        android:fontFamily="@font/poppins_medium"
-                        android:layout_marginTop="4dp" />
-
-                </LinearLayout>
-
-                <!-- Fav (Trusted Star) -->
-                <LinearLayout
-                    android:id="@+id/actionFav"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginEnd="6dp"
-                    android:orientation="vertical"
-                    android:gravity="center"
-                    android:background="@drawable/action_button_bg"
-                    android:paddingTop="12dp"
-                    android:paddingBottom="8dp"
-                    android:clickable="true"
-                    android:focusable="true">
-
-                    <ImageView
-                        android:id="@+id/trustedStarIcon"
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:src="@drawable/ic_star_outline"
-                        app:tint="#FFFFFF"
-                        android:contentDescription="Favorite" />
-
-                    <TextView
-                        android:id="@+id/favLabel"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="circle"
-                        android:textSize="9sp"
-                        android:textColor="#FFFFFF"
-                        android:fontFamily="@font/poppins_medium"
-                        android:layout_marginTop="4dp" />
-
-                </LinearLayout>
-
-                <!-- Delete -->
-                <LinearLayout
-                    android:id="@+id/actionDelete"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginEnd="6dp"
-                    android:orientation="vertical"
-                    android:gravity="center"
-                    android:background="@drawable/action_button_bg"
-                    android:paddingTop="12dp"
-                    android:paddingBottom="8dp"
-                    android:clickable="true"
-                    android:focusable="true">
-
-                    <ImageView
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:src="@drawable/ic_delete"
-                        app:tint="#FFFFFF"
-                        android:contentDescription="Delete" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="delete"
-                        android:textSize="9sp"
-                        android:textColor="#FFFFFF"
-                        android:fontFamily="@font/poppins_medium"
-                        android:layout_marginTop="4dp" />
-
-                </LinearLayout>
-
-                <!-- Block -->
-                <LinearLayout
-                    android:id="@+id/actionBlock"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical"
-                    android:gravity="center"
-                    android:background="@drawable/action_button_bg"
-                    android:paddingTop="12dp"
-                    android:paddingBottom="8dp"
-                    android:clickable="true"
-                    android:focusable="true">
-
-                    <ImageView
-                        android:id="@+id/blockIcon"
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:src="@drawable/ic_hand_stop"
-                        app:tint="#FFFFFF"
-                        android:contentDescription="Block" />
-
-                    <TextView
-                        android:id="@+id/blockLabel"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="block"
-                        android:textSize="9sp"
-                        android:textColor="#FFFFFF"
-                        android:fontFamily="@font/poppins_medium"
-                        android:layout_marginTop="4dp" />
-
-                </LinearLayout>
-
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true"
+    android:scrollbars="none" android:background="@color/surface_black">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingBottom="20dp">
+        <include layout="@layout/profile_panel"/>
+        <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginHorizontal="12dp" android:layout_marginTop="16dp" android:layout_marginBottom="8dp"
+            android:fillViewport="true" android:scrollbars="none">
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content">
+                <TextView android:id="@+id/tabMedia" android:layout_width="wrap_content" android:layout_height="48dp"
+                    android:layout_weight="1" android:text="Media" android:gravity="center" android:paddingHorizontal="11dp"
+                    android:textSize="15sp" android:fontFamily="@font/poppins_medium"/>
+                <TextView android:id="@+id/tabFiles" android:layout_width="wrap_content" android:layout_height="48dp"
+                    android:layout_weight="1" android:text="Files" android:gravity="center" android:paddingHorizontal="11dp"
+                    android:textSize="15sp" android:fontFamily="@font/poppins_medium"/>
+                <TextView android:id="@+id/tabLinks" android:layout_width="wrap_content" android:layout_height="48dp"
+                    android:layout_weight="1" android:text="Links" android:gravity="center" android:paddingHorizontal="11dp"
+                    android:textSize="15sp" android:fontFamily="@font/poppins_medium"/>
+                <TextView android:id="@+id/tabVoice" android:layout_width="wrap_content" android:layout_height="48dp"
+                    android:layout_weight="1" android:text="Voice" android:gravity="center" android:paddingHorizontal="11dp"
+                    android:textSize="15sp" android:fontFamily="@font/poppins_medium"/>
+                <TextView android:id="@+id/tabGroups" android:layout_width="wrap_content" android:layout_height="48dp"
+                    android:layout_weight="1" android:text="Groups" android:gravity="center" android:paddingHorizontal="11dp"
+                    android:textSize="15sp" android:fontFamily="@font/poppins_medium"/>
             </LinearLayout>
-
-            <!-- Pill Tabs Row -->
-            <LinearLayout
-                android:id="@+id/tabsRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:paddingStart="20dp"
-                android:paddingEnd="20dp"
-                android:layout_marginBottom="12dp">
-
-                <TextView
-                    android:id="@+id/tabMedia"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Media"
-                    android:textSize="12sp"
-                    android:fontFamily="@font/poppins_medium"
-                    android:textColor="@color/tab_pill_active_text"
-                    android:background="@drawable/contact_tab_active"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
-                    android:paddingTop="6dp"
-                    android:paddingBottom="6dp"
-                    android:layout_marginEnd="6dp"
-                    android:clickable="true"
-                    android:focusable="true" />
-
-                <TextView
-                    android:id="@+id/tabVoice"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Voice"
-                    android:textSize="12sp"
-                    android:fontFamily="@font/poppins_medium"
-                    android:textColor="@color/text_muted"
-                    android:background="@drawable/contact_tab_inactive"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
-                    android:paddingTop="6dp"
-                    android:paddingBottom="6dp"
-                    android:layout_marginEnd="6dp"
-                    android:clickable="true"
-                    android:focusable="true" />
-
-                <TextView
-                    android:id="@+id/tabFiles"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Files"
-                    android:textSize="12sp"
-                    android:fontFamily="@font/poppins_medium"
-                    android:textColor="@color/text_muted"
-                    android:background="@drawable/contact_tab_inactive"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
-                    android:paddingTop="6dp"
-                    android:paddingBottom="6dp"
-                    android:layout_marginEnd="6dp"
-                    android:clickable="true"
-                    android:focusable="true" />
-
-                <TextView
-                    android:id="@+id/tabLinks"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Links"
-                    android:textSize="12sp"
-                    android:fontFamily="@font/poppins_medium"
-                    android:textColor="@color/text_muted"
-                    android:background="@drawable/contact_tab_inactive"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
-                    android:paddingTop="6dp"
-                    android:paddingBottom="6dp"
-                    android:layout_marginEnd="6dp"
-                    android:clickable="true"
-                    android:focusable="true" />
-
-                <TextView
-                    android:id="@+id/tabGroups"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Groups"
-                    android:textSize="12sp"
-                    android:fontFamily="@font/poppins_medium"
-                    android:textColor="@color/text_muted"
-                    android:background="@drawable/contact_tab_inactive"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
-                    android:paddingTop="6dp"
-                    android:paddingBottom="6dp"
-                    android:clickable="true"
-                    android:focusable="true" />
-
-            </LinearLayout>
-
+        </HorizontalScrollView>
             <!-- Tab Content Container -->
             <FrameLayout
                 android:id="@+id/tabContent"
@@ -399,8 +43,8 @@
                         android:id="@+id/mediaRecyclerView"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:paddingStart="24dp"
-                        android:paddingEnd="24dp"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
                         android:clipToPadding="false"
                         android:nestedScrollingEnabled="false"
                         android:visibility="gone" />
@@ -431,8 +75,8 @@
                         android:id="@+id/voiceRecyclerView"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:paddingStart="24dp"
-                        android:paddingEnd="24dp"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
                         android:clipToPadding="false"
                         android:nestedScrollingEnabled="false"
                         android:visibility="gone" />
@@ -485,8 +129,8 @@
                         android:id="@+id/linksRecyclerView"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:paddingStart="24dp"
-                        android:paddingEnd="24dp"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
                         android:clipToPadding="false"
                         android:nestedScrollingEnabled="false"
                         android:visibility="gone" />
@@ -517,8 +161,8 @@
                         android:id="@+id/groupsRecyclerView"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:paddingStart="24dp"
-                        android:paddingEnd="24dp"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
                         android:clipToPadding="false"
                         android:nestedScrollingEnabled="false"
                         android:visibility="gone" />
@@ -539,57 +183,6 @@
 
             </FrameLayout>
 
-            <!-- Hidden fields for backward compatibility -->
-            <androidx.appcompat.widget.SwitchCompat
-                android:id="@+id/blockContactSwitch"
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:visibility="gone" />
 
-            <androidx.appcompat.widget.SwitchCompat
-                android:id="@+id/trustedContactSwitch"
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:visibility="gone" />
-
-            <EditText
-                android:id="@+id/displayNameInput"
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/saveDisplayNameButton"
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/blockContactButton"
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/deleteContactButton"
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/contactAddress"
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:visibility="gone" />
-
-            <ImageView
-                android:id="@+id/distressStarIcon"
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:visibility="gone" />
-
-        </LinearLayout>
-
-    </androidx.core.widget.NestedScrollView>
-
-</androidx.constraintlayout.widget.ConstraintLayout>
+    </LinearLayout>
+</androidx.core.widget.NestedScrollView>

@@ -6,80 +6,13 @@
     android:layout_height="match_parent"
     android:background="@color/surface_black">
 
-    <!-- Header -->
-    <LinearLayout
-        android:id="@+id/header"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:background="@color/header_bg"
-        android:gravity="center_vertical"
-        android:paddingStart="20dp"
-        android:paddingEnd="20dp"
-        android:paddingTop="50dp"
-        android:paddingBottom="16dp"
-        app:layout_constraintTop_toTopOf="parent">
-
-        <!-- Done Button (left) -->
-        <TextView
-            android:id="@+id/backButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Done"
-            android:textSize="16sp"
-            android:textColor="#FFFFFF"
-            android:fontFamily="@font/poppins_medium"
-            android:paddingStart="4dp"
-            android:paddingEnd="12dp"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp"
-            android:clickable="true"
-            android:focusable="true"
-            android:background="?attr/selectableItemBackgroundBorderless" />
-
-        <!-- Spacer -->
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
-
-        <!-- Header Title -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Group Info"
-            android:fontFamily="@font/space_grotesk_bold"
-            android:textSize="18sp"
-            android:textColor="#FFFFFF" />
-
-        <!-- Spacer (balance Done button) -->
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
-
-        <!-- Invisible spacer to balance header -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Done"
-            android:textSize="16sp"
-            android:fontFamily="@font/poppins_medium"
-            android:paddingStart="4dp"
-            android:paddingEnd="12dp"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp"
-            android:visibility="invisible" />
-
-    </LinearLayout>
-
     <!-- Scrollable content -->
     <ScrollView
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:scrollbars="none"
         android:fillViewport="false"
-        app:layout_constraintTop_toBottomOf="@id/header"
+        app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
@@ -90,12 +23,26 @@
             android:orientation="vertical"
             android:paddingBottom="24dp">
 
+            <LinearLayout android:id="@+id/header" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_margin="10dp" android:padding="16dp"
+                android:orientation="vertical">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:gravity="center_vertical">
+                    <ImageButton android:id="@+id/backButton" android:layout_width="48dp" android:layout_height="48dp"
+                        android:src="@drawable/ic_back_arrow" android:contentDescription="Back" />
+                    <TextView android:id="@+id/groupInfoTitle" android:layout_width="0dp" android:layout_height="wrap_content"
+                        android:layout_weight="1" android:gravity="center" android:textSize="18sp"
+                        android:text="Group info" android:fontFamily="@font/space_grotesk_bold"/>
+                    <Space android:layout_width="48dp" android:layout_height="1dp"/>
+                </LinearLayout>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp" android:gravity="center_vertical">
             <!-- Group Avatar (circle, 80dp) -->
             <FrameLayout
                 android:id="@+id/groupIconContainer"
                 android:layout_width="96dp"
                 android:layout_height="96dp"
-                android:layout_marginTop="28dp"
+                android:layout_marginTop="0dp"
                 android:layout_gravity="center_horizontal"
                 android:clickable="true"
                 android:focusable="true">
@@ -134,19 +81,21 @@
 
             </FrameLayout>
 
+                    <LinearLayout android:layout_width="0dp" android:layout_weight="1"
+                        android:layout_height="wrap_content" android:layout_marginStart="14dp" android:orientation="vertical">
             <!-- Group Name (inline editable for owner/admin) -->
             <EditText
                 android:id="@+id/groupNameTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="0dp"
+                android:layout_gravity="start"
                 android:text="Group"
                 android:fontFamily="@font/space_grotesk_bold"
                 android:textSize="24sp"
                 android:textColor="@color/text_primary"
                 android:background="@android:color/transparent"
-                android:gravity="center"
+                android:gravity="start|center_vertical"
                 android:inputType="text"
                 android:maxLines="1"
                 android:imeOptions="actionDone"
@@ -161,20 +110,24 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:layout_gravity="center_horizontal"
+                android:layout_gravity="start"
                 android:text="0 members"
                 android:textSize="14sp"
                 android:textColor="@color/text_muted"
                 android:fontFamily="@font/poppins_regular" />
 
-            <!-- Invite Member Button -->
+                    </LinearLayout>
+                </LinearLayout>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp" android:gravity="center_vertical">
+            <!-- Invite member Button -->
             <LinearLayout
                 android:id="@+id/inviteMemberButton"
-                android:layout_width="match_parent"
+                android:layout_width="0dp" android:layout_weight="1"
                 android:layout_height="52dp"
-                android:layout_marginTop="24dp"
-                android:layout_marginStart="20dp"
-                android:layout_marginEnd="20dp"
+                android:layout_marginTop="0dp"
+                android:layout_marginStart="0dp"
+                android:layout_marginEnd="8dp"
                 android:orientation="horizontal"
                 android:gravity="center"
                 android:background="@drawable/action_button_bg"
@@ -185,20 +138,26 @@
                     android:layout_width="18dp"
                     android:layout_height="18dp"
                     android:src="@drawable/ic_add_friend"
-                    app:tint="#FFFFFF"
+                    app:tint="#111813"
                     android:layout_marginEnd="8dp"
-                    android:contentDescription="Invite Member" />
+                    android:contentDescription="Invite member" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Invite Member"
-                    android:textSize="16sp"
-                    android:textColor="#FFFFFF"
+                    android:text="Invite member"
+                    android:textSize="14sp"
+                    android:textColor="#111813"
                     android:fontFamily="@font/poppins_medium" />
 
             </LinearLayout>
 
+                    <TextView android:id="@+id/groupReturnToChat"
+                        android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp"
+                        android:text="Message" android:gravity="center" android:textSize="15sp"
+                        android:focusable="true" android:fontFamily="@font/space_grotesk_bold"/>
+                </LinearLayout>
+            </LinearLayout>
             <!-- Members Section Header -->
             <TextView
                 android:layout_width="wrap_content"

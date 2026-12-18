@@ -51,150 +51,50 @@ object KeyChainManager {
         return a.size - b.size
     }
 
-    /**
-     * Initialize hybrid post-quantum key chain for a newly added contact
-     * Uses X25519 + Kyber-1024 hybrid KEM for quantum-resistant key establishment
-     *
-     * Security: Protected if EITHER X25519 OR Kyber-1024 remains unbroken
-     *
-     * @param context Application context
-     * @param contactId Contact database ID
-     * @param theirX25519PublicKey Their X25519 public key (32 bytes)
-     * @param theirKyberPublicKey Their Kyber-1024 public key (1568 bytes)
-     * @param ourMessagingOnion Our messaging .onion address (for deterministic direction mapping)
-     * @param theirMessagingOnion Their messaging .onion address (for deterministic direction mapping)
-     * @param kyberCiphertext Optional hybrid ciphertext (1600 bytes: 32-byte X25519 ephemeral + 1568-byte Kyber ciphertext)
-     * - Null = we are initiating (will encapsulate and generate new ciphertext)
-     * - Non-null = we are responding (will decapsulate using provided ciphertext)
-     */
-    suspend fun initializeKeyChain(
-        context: Context,
+    /** Called inside the contact transaction. Only an exact replay may reuse an existing row. */
+    internal suspend fun initializeKeyChain(
+        database: SecureLegionDatabase,
+        keys: KeyManager,
         contactId: Long,
-        theirX25519PublicKey: ByteArray,
-        theirKyberPublicKey: ByteArray? = null,
-        ourMessagingOnion: String,
-        theirMessagingOnion: String,
-        kyberCiphertext: ByteArray? = null, // Null = we are sender (encapsulate), non-null = we are receiver (decapsulate)
-        precomputedSharedSecret: ByteArray? = null // If provided, skip KEM entirely and use this shared secret
-    ) {
-        withContext(Dispatchers.IO) {
+        card: com.securelegion.models.ContactCard,
+        ourOnion: String,
+        exchange: String,
+        ciphertext: ByteArray? = null,
+        cached: ByteArray? = null
+    ): SessionDecision {
+        check(database.inTransaction())
+        require(ourOnion.isNotBlank() && card.messagingOnion.isNotBlank() && ourOnion != card.messagingOnion)
+        val dao = database.contactKeyChainDao()
+        val existing = dao.getKeyChainByContactId(contactId)
+        if (existing != null && existing.exchangeFingerprint != exchange) {
+            return SessionDecision.Missing(SessionDecision.Reason.PIN_CONFLICT)
+        }
+        return HybridSession.initialize(
+            existing?.hybridState, card.x25519PublicKey, card.kyberPublicKey, ciphertext, cached,
+            RustBridge::validateHybridPeer, keys::decapsulateForSetup
+        ) { secret ->
+            val root = RustBridge.deriveRootKey(secret, ROOT_KEY_INFO)
             try {
-                // GUARD: Don't overwrite an existing key chain.
-                // In dual-request scenarios (both parties send + accept friend requests),
-                // Phase 2 and Phase 3 both call initializeKeyChain with different shared
-                // secrets (each KEM encapsulation is random). The REPLACE strategy was
-                // silently overwriting the first key chain, causing aead::Error on every
-                // subsequent message. First initialization wins; to force fresh key chain,
-                // delete the contact (CASCADE deletes key chain) and re-add.
-                val keyManager = KeyManager.getInstance(context)
-                val dbPassphrase = keyManager.getDatabasePassphrase()
-                val checkDb = SecureLegionDatabase.getInstance(context, dbPassphrase)
-                if (checkDb.contactKeyChainDao().keyChainExists(contactId)) {
-                    Log.w(TAG, "Key chain already exists for contact $contactId — skipping re-init")
-                    return@withContext
+                check(HybridSession.nonzero(root, 32))
+                val outgoing = deriveOutgoingChainKey(root)
+                val incoming = deriveIncomingChainKey(root)
+                try {
+                    val first = ourOnion < card.messagingOnion
+                    val row = ContactKeyChain(
+                        contactId = contactId,
+                        rootKeyBase64 = Base64.encodeToString(root, Base64.NO_WRAP),
+                        sendChainKeyBase64 = Base64.encodeToString(if (first) outgoing else incoming, Base64.NO_WRAP),
+                        receiveChainKeyBase64 = Base64.encodeToString(if (first) incoming else outgoing, Base64.NO_WRAP),
+                        hybridState = HybridSession.PENDING,
+                        exchangeFingerprint = exchange
+                    )
+                    dao.insertKeyChain(row) > 0L
+                } finally {
+                    outgoing.fill(0)
+                    incoming.fill(0)
                 }
-
-                // Check if Kyber key is present, correct size, AND non-zero (legacy cards use zero-filled placeholder)
-                val hasValidKyberKey = (theirKyberPublicKey != null
-                    && theirKyberPublicKey.size == 1568  // correct ML-KEM-1024 public key size
-                    && theirKyberPublicKey.any { it != 0.toByte() })  // not all-zero placeholder
-                val isHybridMode = hasValidKyberKey
-                val modeDesc = if (isHybridMode) "hybrid post-quantum" else "legacy X25519-only"
-
-                if (theirKyberPublicKey != null && !hasValidKyberKey) {
-                    Log.w(TAG, "Contact has zero-filled Kyber key (${theirKyberPublicKey.size} bytes) - falling back to legacy X25519 mode")
-                }
-
-                Log.i(TAG, "Initializing $modeDesc key chain for contact $contactId")
-
-                // Get our keys from KeyManager (keyManager already obtained in guard block above)
-                val ourX25519PrivateKey = keyManager.getEncryptionKeyBytes()
-
-                // Derive shared secret using Hybrid KEM or legacy X25519 ECDH
-                val sharedSecret: ByteArray
-
-                if (precomputedSharedSecret != null) {
-                    // PRECOMPUTED MODE: Use shared secret we generated during encapsulation
-                    Log.d(TAG, "Using precomputed shared secret (${precomputedSharedSecret.size} bytes) from encapsulation")
-                    sharedSecret = precomputedSharedSecret
-                } else if (isHybridMode) {
-                    // isHybridMode already implies theirKyberPublicKey != null (via hasValidKyberKey)
-                    // HYBRID MODE: Use X25519 + Kyber-1024
-                    val ourKyberSecretKey = keyManager.tryGetKyberSecretKey()
-
-                    if (ourKyberSecretKey == null) {
-                        // Our Kyber secret key is missing — cannot do hybrid KEM
-                        Log.e(TAG, "PQ_KEY_MISSING: Our Kyber secret key not found. Falling back to X25519-only. " +
-                            "Key chain may be incompatible with peer. Delete and re-add contact to fix.")
-                        sharedSecret = RustBridge.deriveSharedSecret(ourX25519PrivateKey, theirX25519PublicKey)
-                    } else if (kyberCiphertext == null) {
-                        // Hybrid mode but no ciphertext and no precomputed secret — PQ desync
-                        Log.e(TAG, "PQ_DESYNC: Hybrid mode but missing both ciphertext and precomputed secret. " +
-                            "Falling back to X25519-only. Messages from this contact may fail to decrypt. " +
-                            "Delete and re-add contact to fix.")
-                        sharedSecret = RustBridge.deriveSharedSecret(ourX25519PrivateKey, theirX25519PublicKey)
-                    } else {
-                        // We are the RECEIVER - decapsulate to recover shared secret
-                        Log.d(TAG, "Performing hybrid decapsulation (we are receiver)")
-                        val hybridResult = RustBridge.hybridDecapsulate(ourX25519PrivateKey, ourKyberSecretKey, kyberCiphertext)
-                        if (hybridResult != null) {
-                            sharedSecret = hybridResult
-                            Log.d(TAG, "Hybrid KEM complete - derived 64-byte combined secret")
-                        } else {
-                            Log.e(TAG, "PQ_DECAPS_FAIL: Hybrid decapsulation failed (invalid ciphertext or keys). " +
-                                "Falling back to X25519-only. Key chain may be incompatible with peer. " +
-                                "Delete and re-add contact to fix.")
-                            sharedSecret = RustBridge.deriveSharedSecret(ourX25519PrivateKey, theirX25519PublicKey)
-                        }
-                    }
-                } else {
-                    // LEGACY MODE: Use X25519 ECDH only (for backward compatibility)
-                    Log.d(TAG, "Using legacy X25519 ECDH (contact has no Kyber key)")
-                    sharedSecret = RustBridge.deriveSharedSecret(ourX25519PrivateKey, theirX25519PublicKey)
-                }
-
-                // Derive root key from shared secret using HKDF-SHA256
-                val rootKey = RustBridge.deriveRootKey(sharedSecret, ROOT_KEY_INFO)
-
-                // Derive two directional chain keys from root key
-                val outgoingKey = deriveOutgoingChainKey(rootKey) // HMAC(rootKey, 0x03)
-                val incomingKey = deriveIncomingChainKey(rootKey) // HMAC(rootKey, 0x04)
-
-                // Determine which key is for send vs receive based on messaging onion address comparison
-                // This ensures both parties agree on the direction mapping (using persistent identities)
-                val (sendChainKey, receiveChainKey) = if (ourMessagingOnion < theirMessagingOnion) {
-                    // Our onion address is "smaller" - we use outgoing for send, incoming for receive
-                    Pair(outgoingKey, incomingKey)
-                } else {
-                    // Their onion address is "smaller" - we use incoming for send, outgoing for receive
-                    Pair(incomingKey, outgoingKey)
-                }
-
-                Log.d(TAG, "Key direction mapping: ${if (ourMessagingOnion < theirMessagingOnion) "us < them" else "us > them"}")
-
-                // Create key chain entity
-                val keyChain = ContactKeyChain(
-                    contactId = contactId,
-                    rootKeyBase64 = Base64.encodeToString(rootKey, Base64.NO_WRAP),
-                    sendChainKeyBase64 = Base64.encodeToString(sendChainKey, Base64.NO_WRAP),
-                    receiveChainKeyBase64 = Base64.encodeToString(receiveChainKey, Base64.NO_WRAP),
-                    sendCounter = 0,
-                    receiveCounter = 0,
-                    createdTimestamp = System.currentTimeMillis(),
-                    lastEvolutionTimestamp = System.currentTimeMillis()
-                )
-
-                // Insert key chain into database (IGNORE if already exists — defense-in-depth)
-                val insertedId = checkDb.contactKeyChainDao().insertKeyChain(keyChain)
-                if (insertedId == -1L) {
-                    Log.w(TAG, "DAO IGNORE: key chain already exists for contactId=$contactId (not overwritten)")
-                } else {
-                    Log.i(TAG, "Key chain initialized for contact $contactId (id=$insertedId)")
-                }
-
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to initialize key chain for contact $contactId", e)
-                throw e
+            } finally {
+                root.fill(0)
             }
         }
     }
@@ -239,6 +139,7 @@ object KeyChainManager {
                 val database = SecureLegionDatabase.getInstance(context, dbPassphrase)
 
                 database.contactKeyChainDao().updateSendChainKey(
+                    expectedKey = Base64.encodeToString(currentSendChainKey, Base64.NO_WRAP),
                     contactId = contactId,
                     newSendChainKeyBase64 = Base64.encodeToString(newSendChainKey, Base64.NO_WRAP),
                     newSendCounter = newSendCounter,
@@ -276,8 +177,12 @@ object KeyChainManager {
                 val dbPassphrase = keyManager.getDatabasePassphrase()
                 val database = SecureLegionDatabase.getInstance(context, dbPassphrase)
 
-                database.contactKeyChainDao().updateReceiveChainKey(
-                    contactId = contactId,
+                val dao = database.contactKeyChainDao()
+                val previous = checkNotNull(dao.getKeyChainByContactId(contactId))
+                check(previous.receiveCounter == currentReceiveCounter &&
+                    previous.receiveChainKeyBase64 == Base64.encodeToString(currentReceiveChainKey, Base64.NO_WRAP))
+                dao.updateReceiveChainKey(
+                    previous = previous,
                     newReceiveChainKeyBase64 = Base64.encodeToString(newReceiveChainKey, Base64.NO_WRAP),
                     newReceiveCounter = newReceiveCounter,
                     timestamp = System.currentTimeMillis()

@@ -29,6 +29,12 @@ class SplashActivity : AppCompatActivity() {
 
         super.onCreate(savedInstanceState)
 
+        if (com.securelegion.privacy.Discreet.active(this)) {
+            com.securelegion.privacy.AppGuard.lock(this)
+            finish()
+            return
+        }
+
         // Direct-Boot: ensure post-unlock runtime is initialized before this
         // activity touches CE storage (KeyManager, prefs, etc.).
         com.securelegion.SecureRuntime.initializeAfterUnlock(this)

@@ -11,6 +11,7 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.airbnb.lottie.LottieAnimationView
 import com.securelegion.R
+import com.securelegion.design.ChatTints
 import com.securelegion.views.AvatarView
 import pl.droidsonroids.gif.GifDrawable
 import java.text.SimpleDateFormat
@@ -26,6 +27,8 @@ class GroupMessageAdapter(
     private val onMessageClick: (GroupChatMessage) -> Unit = {},
     private val onMessageLongClick: (GroupChatMessage) -> Unit = {}
 ) : ListAdapter<GroupChatMessage, RecyclerView.ViewHolder>(GroupChatMessageDiffCallback()) {
+
+    internal var chatTints: ChatTints? = null
 
     companion object {
         private const val VIEW_TYPE_SENT = 1
@@ -116,8 +119,16 @@ class GroupMessageAdapter(
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val message = getItem(position)
         when (holder) {
-            is SentMessageViewHolder -> holder.bind(message, onMessageClick, onMessageLongClick)
-            is ReceivedMessageViewHolder -> holder.bind(message, onMessageClick, onMessageLongClick)
+            is SentMessageViewHolder -> {
+                holder.bubble.backgroundTintList = chatTints?.outgoing
+                holder.bind(message, onMessageClick, onMessageLongClick)
+            }
+            is ReceivedMessageViewHolder -> {
+                holder.bubble.backgroundTintList = chatTints?.incoming
+                val color = generateNameColor(message.senderName)
+                holder.senderNameView.setTextColor(chatTints?.senderName(color) ?: color)
+                holder.bind(message, onMessageClick, onMessageLongClick)
+            }
             is SystemMessageViewHolder -> holder.bind(message)
             is StickerSentMessageViewHolder -> holder.bind(message, onMessageClick, onMessageLongClick)
             is StickerReceivedMessageViewHolder -> holder.bind(message, onMessageClick, onMessageLongClick)
@@ -125,6 +136,7 @@ class GroupMessageAdapter(
     }
 
     class SentMessageViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        val bubble: View = itemView.findViewById(R.id.messageBubble)
         private val messageText: TextView = itemView.findViewById(R.id.messageText)
         private val messageStatus: TextView = itemView.findViewById(R.id.messageStatus)
         private val swipeRevealedTime: TextView = itemView.findViewById(R.id.swipeRevealedTime)
@@ -149,7 +161,8 @@ class GroupMessageAdapter(
 
     class ReceivedMessageViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         private val senderAvatar: AvatarView = itemView.findViewById(R.id.senderAvatar)
-        private val senderNameView: TextView = itemView.findViewById(R.id.senderName)
+        val senderNameView: TextView = itemView.findViewById(R.id.senderName)
+        val bubble: View = itemView.findViewById(R.id.messageBubble)
         private val messageText: TextView = itemView.findViewById(R.id.messageText)
         private val swipeRevealedTime: TextView = itemView.findViewById(R.id.swipeRevealedTime)
 
@@ -166,7 +179,6 @@ class GroupMessageAdapter(
             }
 
             senderNameView.text = message.senderName.ifEmpty { "Unknown" }
-            senderNameView.setTextColor(generateNameColor(message.senderName))
 
             messageText.text = message.text
             swipeRevealedTime.text = formatTimestamp(message.timestamp)

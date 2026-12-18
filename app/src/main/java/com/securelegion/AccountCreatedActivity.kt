@@ -48,6 +48,25 @@ class AccountCreatedActivity : AppCompatActivity() {
             })
 
             initializeViews()
+            val style = com.securelegion.design.Design(this)
+            style.accountHeader(this,"Recovery phrase","Write down these 12 words in order. Keep them private.")
+            findViewById<View>(R.id.backButton).visibility = View.GONE
+            val wordColor = when {
+                style.gray -> style.darkPanel
+                style.lime -> 0xFF172010.toInt()
+                else -> 0xFF111923.toInt()
+            }
+            for (word in wordViews) {
+                word.setTextColor(android.graphics.Color.WHITE)
+                word.isSaveEnabled = false
+                word.background = style.shape(wordColor,16)
+            }
+            continueButton.background = style.shape(style.accent,28)
+            confirmCheckbox.buttonTintList = android.content.res.ColorStateList.valueOf(style.accent)
+            findViewById<TextView>(R.id.toggleWords).apply {
+                setTextColor(style.accent)
+                setOnClickListener { hideWords(wordViews.first().visibility == View.VISIBLE) }
+            }
             setupStyledText()
             loadAccountInfo()
             setupClickListeners()
@@ -64,6 +83,17 @@ class AccountCreatedActivity : AppCompatActivity() {
                 .create()
             GlassDialog.show(errorDialog)
         }
+    }
+
+    private fun hideWords(hidden: Boolean) {
+        for (word in wordViews) word.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
+        findViewById<TextView>(R.id.toggleWords).text = if (hidden) "Show words" else "Hide words"
+        findViewById<View>(R.id.copyButton).visibility = if (hidden) View.INVISIBLE else View.VISIBLE
+    }
+
+    override fun onStop() {
+        if (::wordViews.isInitialized) hideWords(true)
+        super.onStop()
     }
 
     private fun setupStyledText() {
@@ -114,7 +144,7 @@ class AccountCreatedActivity : AppCompatActivity() {
                     // wordViews[0]=word1, [1]=word2, ..., [5]=word6, [6]=word7, ..., [11]=word12
                     for (i in 0 until 12) {
                         val number = i + 1
-                        // Gray number prefix + bold black word
+                        // Keep each index visually distinct from its word.
                         val text = SpannableString("$number.  ${words[i]}")
                         val numEnd = text.indexOf(".") + 1
                         text.setSpan(

@@ -91,7 +91,13 @@ data class ContactKeyChain(
      * Unix timestamp (milliseconds) when keys were last evolved
      * Updated on every message send/receive
      */
-    val lastEvolutionTimestamp: Long = System.currentTimeMillis()
+    val lastEvolutionTimestamp: Long = System.currentTimeMillis(),
+
+    // A confirmed state is a floor. The current wire has no authenticated generation.
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    val hybridState: Int = 0,
+    val exchangeFingerprint: String? = null,
+    val authenticatedPeerGeneration: Long? = null
 )
 
 /**

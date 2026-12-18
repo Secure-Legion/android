@@ -1,5 +1,7 @@
 package com.securelegion
 
+import com.securelegion.privacy.AppGuard
+
 import android.app.Activity
 import android.app.Application
 import android.app.NotificationChannel
@@ -86,42 +88,8 @@ class SecureLegionApplication : Application() {
         }
     }
 
-    /**
-     * Register lifecycle observer to lock app when backgrounded
-     * DISABLED: We now only use inactivity timer in BaseActivity, not immediate lock on background
-     */
     private fun registerLifecycleObserver() {
-        // DISABLED: Don't lock immediately when app backgrounds
-        // Only use the inactivity timer in BaseActivity (lock after X minutes of no interaction)
-        /*
-        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onStop(owner: LifecycleOwner) {
-                // App went to background
-                Log.w(TAG, "App went to background - locking")
-                isInBackground = true
-            }
-
-            override fun onStart(owner: LifecycleOwner) {
-                // App came to foreground
-                if (isInBackground) {
-                    Log.w(TAG, "App returned to foreground - redirecting to lock screen")
-                    isInBackground = false
-
-                    // Get current activity and redirect to lock screen
-                    val activity = currentActivity
-                    if (activity != null && activity !is LockActivity && activity !is SplashActivity) {
-                        Log.w(TAG, "Current activity: ${activity.javaClass.simpleName} - launching LockActivity")
-                        val intent = Intent(activity, LockActivity::class.java)
-                        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                        activity.startActivity(intent)
-                        activity.finish()
-                    }
-                }
-            }
-        })
-        */
-
-        // Track current foreground activity
+        AppGuard.install(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
                 // Apply the Android 15+ edge-to-edge contract consistently before each
@@ -145,10 +113,11 @@ class SecureLegionApplication : Application() {
                 }
             }
 
-            override fun onActivityStarted(activity: Activity) {}
+            override fun onActivityStarted(activity: Activity) = AppGuard.start(activity)
 
             override fun onActivityResumed(activity: Activity) {
                 currentActivity = activity
+                AppGuard.resume(activity)
                 Log.d(TAG, "Activity resumed: ${activity.javaClass.simpleName}")
             }
 
@@ -158,10 +127,11 @@ class SecureLegionApplication : Application() {
                 }
             }
 
-            override fun onActivityStopped(activity: Activity) {}
+            override fun onActivityStopped(activity: Activity) = AppGuard.stop(activity)
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
 
             override fun onActivityDestroyed(activity: Activity) {
+                AppGuard.destroy(activity)
                 if (currentActivity == activity) {
                     currentActivity = null
                 }

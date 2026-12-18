@@ -113,6 +113,14 @@ class CreateGroupActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_create_group)
+        val style = com.securelegion.design.Design(this)
+        findViewById<android.view.View>(R.id.header).background = com.securelegion.design.ContourPanel(style,30)
+        findViewById<android.widget.TextView>(R.id.titleText).apply {
+            setTextColor(style.onContour)
+            textSize = 24f
+        }
+        findViewById<android.view.View>(R.id.groupNameContainer).background = style.shape(style.panel,18)
+        findViewById<android.view.View>(R.id.createGroupButton).background = style.shape(style.accent,28)
 
         initializeViews()
         setupClickListeners()

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
+import com.securelegion.design.*
 import android.os.CountDownTimer
 import android.util.Log
 import android.view.View
@@ -84,6 +85,16 @@ class WalletIdentityActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_wallet_identity)
+        BottomNavigationHelper.setupBottomNavigation(this)
+        ProfilePanel(this,true)
+        val design = Design(this)
+        findViewById<View>(R.id.qrCodeCard).background = design.shape(android.graphics.Color.WHITE,25)
+        findViewById<TextView>(R.id.expiryCountdownTextStandalone).setCompoundDrawablesRelative(
+            design.glyph(R.drawable.ic_clock,design.highlight,16),null,null,null)
+        findViewById<View>(R.id.scanProfileQr).setOnClickListener {
+            startActivity(Intent(this,AddFriendActivity::class.java).putExtra("AUTO_SCAN",true))
+        }
+        findViewById<View>(R.id.portraitIdentity).setOnClickListener { showImagePickerDialog() }
 
         // Back button
         findViewById<View>(R.id.backButton).setOnClickListener {
@@ -92,7 +103,7 @@ class WalletIdentityActivity : AppCompatActivity() {
 
         // Settings icon (top-right header)
         findViewById<View>(R.id.settingsButton).setOnClickListener {
-            val intent = Intent(this, SettingsActivity::class.java)
+            val intent = Intent(this, QrSettingsActivity::class.java)
             startActivity(intent)
         }
 
@@ -105,7 +116,7 @@ class WalletIdentityActivity : AppCompatActivity() {
 
         // Share button — directly share the QR code via Android's share sheet.
         // (Intermediate QR-or-manual sheet removed; manual text sharing is deprecated.)
-        findViewById<View>(R.id.shareQrButton).setOnClickListener {
+        findViewById<View>(R.id.shareProfileQr).setOnClickListener {
             shareQrCode(currentQrBitmap, currentFriendRequestOnion ?: "")
         }
 
@@ -202,7 +213,6 @@ class WalletIdentityActivity : AppCompatActivity() {
                 val securityPrefs = getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
                 val decryptCount = keyManager.getPinDecryptCount()
                 val maxUses = securityPrefs.getInt("pin_max_uses", 5)
-                val mintText = if (maxUses > 0) "$decryptCount/$maxUses" else null
 
                 val rotationIntervalMs = securityPrefs.getLong("pin_rotation_interval_ms", 24 * 60 * 60 * 1000L)
                 val rotationTimestamp = keyManager.getPinRotationTimestamp()
@@ -242,9 +252,9 @@ class WalletIdentityActivity : AppCompatActivity() {
                         content = qrContent,
                         size = 512,
                         showLogo = false,
-                        mintText = mintText,
+                        mintText = null,
                         expiryText = null,
-                        showWebsite = true
+                        showWebsite = false, highContrast = true
                     )
                 )
 
@@ -289,8 +299,11 @@ class WalletIdentityActivity : AppCompatActivity() {
         countdownTimer?.cancel()
         val countdownText = findViewById<TextView>(R.id.expiryCountdownTextStandalone)
 
+        val limit = getSharedPreferences("security_prefs",MODE_PRIVATE).getInt("pin_max_uses",5)
+        val count = if (limit == 0) "Unlimited scans" else "$cachedDecryptCount of $limit scans"
         if (expiryMs <= 0) {
-            countdownText.visibility = View.GONE
+            countdownText.text = count
+            countdownText.visibility = View.VISIBLE
             return
         }
 
@@ -314,12 +327,13 @@ class WalletIdentityActivity : AppCompatActivity() {
                 val minutes = (totalSeconds % 3600) / 60
                 val seconds = totalSeconds % 60
 
-                countdownText.text = when {
+                val expires = when {
                     days > 0 -> "Expires ${days}d ${hours}h ${minutes}m"
                     hours > 0 -> "Expires ${hours}h ${minutes}m ${seconds}s"
                     minutes > 0 -> "Expires ${minutes}m ${seconds}s"
                     else -> "Expires ${seconds}s"
                 }
+                countdownText.text = "$expires  ·  $count"
             }
 
             override fun onFinish() {

@@ -4,7 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:fillViewport="true"
-    android:background="@drawable/bg_secure_pattern">
+    android:background="@drawable/secure_wallpaper">
 
     <androidx.constraintlayout.widget.ConstraintLayout
         android:layout_width="match_parent"
@@ -35,13 +35,14 @@
                 android:visibility="gone"
                 android:layout_marginBottom="12dp" />
 
-            <ImageView
-                android:id="@+id/logoImage"
-                android:layout_width="@dimen/lock_logo_size"
-                android:layout_height="@dimen/lock_logo_size"
-                android:src="@drawable/secure_logo_new"
-                android:contentDescription="Secure Legion Logo"
-                android:layout_marginBottom="16dp" />
+            <LinearLayout android:id="@+id/lockHero" android:layout_width="match_parent" android:layout_height="300dp"
+                android:layout_marginBottom="24dp" android:orientation="vertical" android:gravity="center">
+                <ImageView android:id="@+id/logoImage" android:layout_width="98dp" android:layout_height="98dp"
+                    android:src="@drawable/secure_shield" android:padding="17dp" android:background="@drawable/secure_tile" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:id="@+id/lockHeading" android:text="Unlock Secure" android:textSize="27sp" android:layout_marginTop="12dp"
+                    android:textColor="#FFFFFF" android:fontFamily="@font/space_grotesk_bold"/>
+            </LinearLayout>
 
             <LinearLayout
                 android:id="@+id/passwordSection"
@@ -55,8 +56,8 @@
                     android:id="@+id/signInTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Sign in"
-                    android:textColor="@color/lock_title_gray"
+                    android:visibility="gone"
+                    android:textColor="#FFFFFF"
                     android:textSize="34sp"
                     android:fontFamily="@font/space_grotesk_bold"
                     android:layout_marginBottom="13dp" />
@@ -66,7 +67,7 @@
                     android:id="@+id/subtitleText"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Leave no Footprint"
+                    android:visibility="gone"
                     android:textColor="@color/lock_subtitle_gray"
                     android:textSize="14sp"
                     android:lineSpacingMultiplier="1.5"
@@ -117,7 +118,7 @@
                     android:id="@+id/unlockButton"
                     android:layout_width="match_parent"
                     android:layout_height="60dp"
-                    android:text="Sign In"
+                    android:text="Unlock   →"
                     android:textSize="16sp"
                     android:textColor="?attr/colorOnSurface"
                     android:background="@drawable/lock_button_bg"

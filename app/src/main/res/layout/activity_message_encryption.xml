@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@color/surface_black">
+
+    <LinearLayout
+        android:id="@+id/header"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="12dp"
+        android:background="@color/header_bg"
+        android:fitsSystemWindows="true">
+
+        <ImageButton
+            android:id="@+id/backButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/glass_circle_bg"
+            android:src="@drawable/ic_back_arrow"
+            android:tint="#FFFFFF"
+            android:contentDescription="@string/pqe_back" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:paddingHorizontal="6dp"
+            android:text="@string/pqe_title"
+            android:textSize="19sp"
+            android:textColor="#FFFFFF"
+            android:fontFamily="@font/space_grotesk_bold"
+            android:gravity="center"
+            android:accessibilityHeading="true" />
+
+        <ImageButton
+            android:id="@+id/refreshEncryption"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/glass_circle_bg"
+            android:src="@drawable/ic_refresh"
+            android:tint="#FFFFFF"
+            android:contentDescription="@string/pqe_refresh" />
+    </LinearLayout>
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/sessionReport"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:paddingHorizontal="20dp"
+        android:paddingTop="18dp"
+        android:paddingBottom="36dp"
+        android:clipToPadding="false" />
+</LinearLayout>

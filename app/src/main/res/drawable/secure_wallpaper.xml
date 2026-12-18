@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="390dp" android:height="652dp" android:viewportWidth="586" android:viewportHeight="978">
+    <path android:fillColor="#161717" android:pathData="M0,0h586v978h-586z" />
+    <path android:strokeColor="#10FFFFFF" android:strokeWidth="1.95"
+        android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="@string/secure_wallpaper_lines" />
+</vector>

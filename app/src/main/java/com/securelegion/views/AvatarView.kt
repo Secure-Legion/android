@@ -6,6 +6,7 @@ import android.util.AttributeSet
 import android.view.View
 import com.google.android.material.color.MaterialColors
 import com.securelegion.R
+import com.securelegion.design.Design
 import com.securelegion.utils.ImagePicker
 import kotlin.math.min
 
@@ -19,11 +20,16 @@ class AvatarView @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
 
+    internal var portraitRadius: Float = .5f
+        set(value) { field = value.coerceIn(0f,.5f); invalidate() }
     private var bitmap: Bitmap? = null
     private var initials: String = "?"
     private var backgroundColor: Int = 0
     private var customTextColor: Int? = null
     private var isGroupDefault: Boolean = false
+    private val gray = Design.readPalette(context) == "gray"
+    private val avatarStart = if (gray) Color.rgb(96,97,103) else context.getColor(R.color.secure_avatar_start)
+    private val avatarEnd = if (gray) Color.rgb(43,44,48) else context.getColor(R.color.secure_avatar_end)
     private var groupIconDrawable: android.graphics.drawable.Drawable? = null
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -39,7 +45,7 @@ class AvatarView @JvmOverloads constructor(
      * Set profile photo from Base64 string
      */
     fun setPhotoBase64(base64: String?) {
-        bitmap = ImagePicker.decodeBase64ToBitmap(base64)
+        bitmap = ImagePicker.decodeBase64ToBitmap(base64,384)
         invalidate()
     }
 
@@ -67,7 +73,7 @@ class AvatarView @JvmOverloads constructor(
             initials = "?"
             backgroundColor = androidx.core.content.ContextCompat.getColor(context, R.color.profile_circle)
         } else {
-            initials = generateInitials(name)
+            initials = generateInitials(name.removePrefix("@"))
             backgroundColor = androidx.core.content.ContextCompat.getColor(context, R.color.profile_circle)
         }
         invalidate()
@@ -124,15 +130,16 @@ class AvatarView @JvmOverloads constructor(
             val scale = size.toFloat() / min(bitmap!!.width, bitmap!!.height)
             val matrix = Matrix()
             matrix.setScale(scale, scale)
+            matrix.postTranslate((size - bitmap!!.width * scale) / 2f,(size - bitmap!!.height * scale) / 2f)
             shader.setLocalMatrix(matrix)
 
             bitmapPaint.shader = shader
-            canvas.drawCircle(size / 2f, size / 2f, size / 2f, bitmapPaint)
+            canvas.drawRoundRect(rectF,size*portraitRadius,size*portraitRadius,bitmapPaint)
         } else {
-            // Draw background circle (light gray in light mode, dark in dark mode)
-            paint.color = if (backgroundColor != 0) backgroundColor
-                else androidx.core.content.ContextCompat.getColor(context, R.color.profile_circle)
-            canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
+            bitmapPaint.shader = null
+            paint.shader = android.graphics.LinearGradient(0f,0f,size.toFloat(),size.toFloat(),
+                avatarStart, avatarEnd, Shader.TileMode.CLAMP)
+            canvas.drawRoundRect(rectF,size*portraitRadius,size*portraitRadius,paint)
 
             if (isGroupDefault && groupIconDrawable != null) {
                 // Draw people silhouette icon centered in the circle
@@ -146,7 +153,7 @@ class AvatarView @JvmOverloads constructor(
                 // Draw initials on top
                 textPaint.textSize = size * 0.4f
                 textPaint.color = customTextColor
-                    ?: androidx.core.content.ContextCompat.getColor(context, R.color.text_primary)
+                    ?: Color.WHITE
                 val yPos = (height / 2f) - ((textPaint.descent() + textPaint.ascent()) / 2f)
                 canvas.drawText(initials, width / 2f, yPos, textPaint)
             }

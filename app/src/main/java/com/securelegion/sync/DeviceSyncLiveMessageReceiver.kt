@@ -105,6 +105,7 @@ internal class DeviceSyncLiveMessageReceiver(
                 }
             }
         }
+        if (applied.isNotEmpty()) com.securelegion.database.DeviceChatPqeEvidence.changed()
         return applied
     }
 

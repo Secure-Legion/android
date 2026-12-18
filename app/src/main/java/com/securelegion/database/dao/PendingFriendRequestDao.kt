@@ -17,6 +17,19 @@ interface PendingFriendRequestDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertRequest(request: PendingFriendRequest): Long
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAcceptance(request: PendingFriendRequest): Long
+
+    @Query("SELECT * FROM pending_friend_requests WHERE acceptanceId = :id")
+    suspend fun acceptance(id: String): PendingFriendRequest?
+
+    @Query("UPDATE pending_friend_requests SET isFailed = 1, needsRetry = 0, acceptancePeer = NULL, hybridSharedSecretBase64 = NULL WHERE acceptanceId IS NOT NULL AND createdAt <= :cutoff AND acceptancePeer IS NOT NULL")
+    suspend fun expireAcceptances(cutoff: Long): Int
+
+    @Query("""UPDATE pending_friend_requests SET needsRetry=0, isFailed=:terminal,
+        leaseToken=NULL, leaseExpiresAt=0 WHERE id=:id AND phase=:phase AND isCompleted=0""")
+    suspend fun pauseSetup(id: Long, phase: Int, terminal: Boolean): Int
+
     /**
      * Update existing friend request
      */

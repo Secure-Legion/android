@@ -233,8 +233,13 @@ class DeviceChatDeliveryDeviceTest {
                     }
                     val (id, frame) = next(body)
                     if (historyFirst) {
-                        DeviceChatPayloadStore({ it }, linked = linked).apply(db, a, id, body, now)
-                        db.execSQL("UPDATE messages SET isDeviceSyncImported=1 WHERE messageId=?", arrayOf(id))
+                        val sql = db
+                        sql.beginTransaction()
+                        try {
+                            DeviceChatPayloadStore({ it }, linked = linked).apply(sql, a, id, body, now)
+                            sql.execSQL("UPDATE messages SET isDeviceSyncImported=1 WHERE messageId=?", arrayOf(id))
+                            sql.setTransactionSuccessful()
+                        } finally { sql.endTransaction() }
                         assertNull(posted(id))
                     }
                     val ack = receive(frame)

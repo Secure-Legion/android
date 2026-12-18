@@ -17,6 +17,7 @@ class SecurityModeActivity : BaseActivity() {
         const val PREF_DEVICE_PROTECTION_ENABLED = "device_protection_enabled"
     }
 
+    private lateinit var rows: com.securelegion.design.SecurityRows
     private lateinit var biometricHelper: BiometricAuthHelper
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -25,6 +26,7 @@ class SecurityModeActivity : BaseActivity() {
 
         biometricHelper = BiometricAuthHelper(this)
 
+        rows = com.securelegion.design.SecurityRows(this)
         setupClickListeners()
         setupAutoLock()
         setupBiometricToggle()
@@ -34,6 +36,10 @@ class SecurityModeActivity : BaseActivity() {
 
     private fun setupClickListeners() {
         findViewById<View>(R.id.backButton).setOnClickListener { finish() }
+
+        findViewById<View>(R.id.messageEncryptionItem).setOnClickListener {
+            startActivity(Intent(this, MessageEncryptionActivity::class.java))
+        }
 
         findViewById<View>(R.id.devicePasswordItem).setOnClickListener {
             startActivity(Intent(this, DevicePasswordActivity::class.java))
@@ -68,6 +74,7 @@ class SecurityModeActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        rows.refresh()
         updateAutoLockStatus()
         refreshBiometricToggle()
         updatePasswordLabel()

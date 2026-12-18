@@ -173,6 +173,21 @@ class GroupProfileActivity : BaseActivity() {
         groupName = intent.getStringExtra(EXTRA_GROUP_NAME) ?: "Group"
 
         initializeViews()
+        val style = com.securelegion.design.Design(this)
+        findViewById<View>(R.id.header).background = com.securelegion.design.ContourPanel(style,38)
+        backButton.background = style.shape(0x22777777,24)
+        (backButton as android.widget.ImageButton).setColorFilter(style.onContour)
+        findViewById<TextView>(R.id.groupInfoTitle).setTextColor(style.onContour)
+        groupNameTitle.setTextColor(style.onContour)
+        memberCountText.setTextColor(style.onContour)
+        findViewById<com.securelegion.views.AvatarView>(R.id.groupAvatarView).portraitRadius = .25f
+        inviteMemberButton.background = style.shape(style.accent,26)
+        findViewById<TextView>(R.id.groupReturnToChat).apply {
+            setTextColor(style.onContour)
+            background = style.shape(0x22777777,26)
+            // The existing group thread owns this screen and keeps its scroll position.
+            setOnClickListener { finish() }
+        }
         setupClickListeners()
         loadGroupData()
     }

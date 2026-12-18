@@ -200,6 +200,10 @@ abstract class BaseActivity : AppCompatActivity() {
      * Lock the app by navigating to LockActivity
      */
     private fun lockApp() {
+        if (com.securelegion.privacy.Discreet.active(this)) {
+            com.securelegion.privacy.AppGuard.lock(this)
+            return
+        }
         val keyManager = com.securelegion.crypto.KeyManager.getInstance(this)
 
         // If passwordless (no user password, no biometrics), close the app on inactivity

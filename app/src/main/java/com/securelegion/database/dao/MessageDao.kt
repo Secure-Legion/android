@@ -21,6 +21,8 @@ data class MessageDeleteInfo(
     @ColumnInfo(name = "pingId") val pingId: String?
 )
 
+data class LibraryCandidate(val id: Long, val messageId: String, val contactId: Long, val messageType: String, val timestamp: Long)
+
 data class MessageBlobLookup(
     @ColumnInfo(name = "id") val id: Long,
     @ColumnInfo(name = "messageId") val messageId: String,
@@ -41,6 +43,12 @@ data class MessageBlobLookup(
  */
 @Dao
 interface MessageDao {
+
+    @Query("""SELECT id, messageId, contactId, messageType, timestamp FROM messages
+        WHERE messageType IN ('IMAGE','VOICE') AND selfDestructAt IS NULL AND selfDestructTtl IS NULL
+        AND status != 8 AND (attachmentData IS NOT NULL OR voiceFilePath IS NOT NULL)
+        ORDER BY timestamp DESC LIMIT 50 OFFSET :offset""")
+    suspend fun libraryCandidates(offset: Int): List<LibraryCandidate>
 
     companion object {
         const val TEXT_CHUNK_CHARS = 256 * 1024

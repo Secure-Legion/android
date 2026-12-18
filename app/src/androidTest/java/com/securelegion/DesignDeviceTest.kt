@@ -1,0 +1,360 @@
+package com.securelegion
+
+import android.app.Activity
+import com.securelegion.privacy.*
+import com.securelegion.vault.*
+import android.content.Intent
+import android.os.SystemClock
+import android.util.Base64
+import android.view.View
+import android.view.ViewGroup
+import android.view.inspector.WindowInspector
+import android.widget.TextView
+import androidx.core.view.descendants
+import androidx.lifecycle.Lifecycle
+import androidx.room.withTransaction
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.securelegion.crypto.*
+import com.securelegion.database.SecureLegionDatabase
+import com.securelegion.database.dao.*
+import com.securelegion.database.entities.*
+import com.securelegion.models.ContactCard
+import com.securelegion.services.MessageService
+import com.securelegion.utils.SessionManager
+import com.securelegion.utils.SupportChatRepository
+import com.securelegion.views.EncryptionBadge
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.web3j.crypto.MnemonicUtils
+import java.security.SecureRandom
+
+@RunWith(AndroidJUnit4::class)
+class DesignDeviceTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val app = instrumentation.targetContext
+
+    private fun freshAccount(): KeyManager {
+        assumeTrue(app.packageName.endsWith(".pqtest"))
+        assumeTrue(InstrumentationRegistry.getArguments().getString("disposableEmulator") == "true")
+        assumeTrue(android.os.Build.MODEL.contains("sdk_gphone"))
+        val keys = KeyManager.getInstance(app)
+        check(!keys.isInitialized())
+        val mnemonic = MnemonicUtils.generateMnemonic(SecureRandom().generateSeed(32))
+        keys.initializeFromSeed(mnemonic)
+        keys.setupAccountPassword(keys.generateSystemPasswordPublic(), false)
+        keys.storeMainWalletSeed(mnemonic)
+        keys.precomputeAllOnionAddresses()
+        keys.storeUsernameFromDeviceSync("LocalFixture")
+        keys.storeIPFSCID("local-test")
+        keys.storeContactPin("012345")
+        SessionManager.setUnlocked(app)
+        return keys
+    }
+
+    private fun <T: Activity> ActivityScenario<T>.preview(name: String) {
+        instrumentation.waitForIdleSync()
+        onActivity { assertTrue(name,it.window.decorView.isShown) }
+    }
+
+    @Test fun copiesAndExpiry() = runBlocking {
+        val keys = freshAccount()
+        val db = SecureLegionDatabase.getInstance(app,keys.getDatabasePassphrase())
+        val dir = java.io.File(app.noBackupFilesDir,java.util.UUID.randomUUID().toString())
+        check(dir.mkdir())
+        val library = EncryptedLibrary(dir,LibraryCrypto.random(32),LibraryCrypto.random(32))
+        val source = LibrarySources(app,library)
+        val encoded = Base64.encodeToString(LibraryCrypto.random(32),Base64.NO_WRAP)
+        val id = db.contactDao().insertContact(Contact(displayName = "Fixture",solanaAddress = "local-fixture",
+            publicKeyBase64 = encoded,x25519PublicKeyBase64 = encoded,kyberPublicKeyBase64 = encoded,
+            friendRequestOnion = "fixture.onion",messagingOnion = "msg.onion",
+            addedTimestamp = 1,friendshipStatus = Contact.FRIENDSHIP_CONFIRMED))
+        try {
+            val row = Message(contactId=id,messageId="example",encryptedContent="demo",isSentByMe=false,
+                timestamp=19L,signatureBase64=encoded,nonceBase64=encoded,messageNonce=1L,
+                messageType="IMAGE",attachmentData=encoded)
+            val dao = db.messageDao()
+            val saved = row.copy(id=dao.insertMessage(row))
+            val choice = source.candidates(0).single()
+            dao.updateMessage(saved.copy(selfDestructTtl=50.0))
+            assertTrue(source.candidates(0).isEmpty())
+            assertTrue(runCatching { source.copyChat(choice) }.isFailure)
+            dao.updateMessage(saved.copy(selfDestructAt=Long.MAX_VALUE))
+            assertTrue(runCatching { source.copyChat(choice) }.isFailure)
+            dao.updateMessage(saved.copy(status=Message.STATUS_EXPIRED))
+            assertTrue(runCatching { source.copyChat(choice) }.isFailure)
+            dao.updateMessage(saved)
+            assertTrue(source.copyChat(choice))
+            assertFalse(source.copyChat(choice))
+            dao.deleteMessageById(saved.id)
+            assertTrue(runCatching { source.copyChat(choice) }.isFailure)
+            val original = VaultItem("one","image",encoded,createdAtMs=42L)
+            db.vaultItemDao().insert(original)
+            db.vaultItemDao().insert(original.copy(id="two",data=null))
+            val pin = (1000+SecureRandom().nextInt(8999)).toString()
+            assertTrue(VaultManager.setPin(app,pin))
+            assertTrue(runCatching { source.copyOriginal("") }.isFailure)
+            assertTrue(source.copyOriginal(pin).startsWith("1 copied, 0 already present, 1 skipped"))
+            assertTrue(source.copyOriginal(pin).startsWith("0 copied, 1 already present, 1 skipped"))
+            assertEquals(2,db.vaultItemDao().count())
+            assertEquals(2,library.entries().size)
+        } finally { library.close(); dir.deleteRecursively() }
+    }
+
+    @Test fun vaultOwnerVerification() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("ownerPrompt") == "true")
+        freshAccount()
+        ActivityScenario.launch(LibraryActivity::class.java).use { a ->
+            a.onActivity {
+                assertFalse(it.label("Create Vault").isEnabled)
+                it.label("I understand there’s no backup or recovery.").performClick()
+                it.label("Create Vault").performClick()
+            }
+            val until = SystemClock.elapsedRealtime() + 55_000
+            var open = false
+            while (!open && SystemClock.elapsedRealtime() < until) {
+                SystemClock.sleep(450)
+                instrumentation.runOnMainSync {
+                    open = WindowInspector.getGlobalWindowViews().filterIsInstance<ViewGroup>()
+                        .flatMap { it.descendants.toList() }.filterIsInstance<TextView>()
+                        .any { it.isShown && it.text.toString() == "Encrypted on this device" }
+                }
+            }
+            assertTrue("Fresh authentication did not open Vault",open)
+            a.onActivity { screen ->
+                for (choice in listOf("Media","Audio","Files","All")) {
+                    screen.label(choice).performClick()
+                    assertTrue(screen.label(choice).isSelected)
+                }
+                (screen.window.decorView as ViewGroup).descendants
+                    .single { it.contentDescription == "Vault protection" }.performClick()
+                assertTrue(screen.label("Verify & save password").isShown)
+                screen.label("Cancel").performClick()
+                screen.label("Lock").performClick()
+                assertTrue(screen.label("Unlock Vault").isShown)
+            }
+        }
+    }
+
+    @Test fun passwordRemoval() {
+        val keys = freshAccount()
+        app.getSharedPreferences("security_prefs",0).edit().putBoolean("auto_wipe_enabled",false).commit()
+        val password = java.util.UUID.randomUUID().toString()
+        check(keys.rewrapSeed(checkNotNull(keys.getSystemPassword()),password,true))
+        check(keys.hasUserDefinedPassword())
+        fun controls() = WindowInspector.getGlobalWindowViews().filterIsInstance<ViewGroup>()
+            .flatMap { it.descendants.toList() }.filterIsInstance<TextView>().filter { it.isShown }
+        ActivityScenario.launch(SecurityModeActivity::class.java).use { a ->
+            fun button(text: String) = controls().first { it.text.toString() == text }
+            fun toggle() { controls().first { it.contentDescription == "Password Lock" }.performClick() }
+            a.onActivity { toggle() }
+            SystemClock.sleep(400)
+            a.onActivity { button("Cancel").performClick() }
+            SystemClock.sleep(400)
+            assertTrue(keys.hasUserDefinedPassword())
+            a.onActivity { toggle() }
+            SystemClock.sleep(400)
+            fun submit(input: String) {
+                a.onActivity {
+                    controls().filterIsInstance<android.widget.EditText>().first { it.hint == "Current password" }.setText(input)
+                    button("Turn off Password Lock").performClick()
+                }
+            }
+            submit("incorrect")
+            SystemClock.sleep(1200)
+            assertTrue(keys.hasUserDefinedPassword())
+            submit(password)
+            val deadline = SystemClock.elapsedRealtime()+8000
+            while (keys.hasUserDefinedPassword() && SystemClock.elapsedRealtime()<deadline) SystemClock.sleep(160)
+            assertFalse(keys.hasUserDefinedPassword())
+            assertTrue(keys.unlockSeed(checkNotNull(keys.getSystemPassword())))
+        }
+    }
+
+    private fun Activity.label(text: String) = (window.decorView as ViewGroup).descendants
+        .filterIsInstance<TextView>().first { it.text.toString() == text }
+
+    @Test fun welcomeAndImport() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("disposableEmulator") == "true")
+        assumeTrue(android.os.Build.MODEL.contains("sdk_gphone") && app.packageName.endsWith(".pqtest"))
+        ActivityScenario.launch(WelcomeActivity::class.java).use { a ->
+            a.onActivity { screen ->
+                assertTrue(screen.label("Private by design.").isShown)
+                assertTrue(screen.label("Create account").isClickable)
+                assertTrue(screen.label("Import account").isClickable)
+                val samples = (screen.window.decorView as ViewGroup).descendants
+                    .filterIsInstance<com.securelegion.design.SampleLine>().toList()
+                assertEquals(7,samples.size)
+                assertEquals("No Trace.",samples.last().text.toString())
+            }
+            // Check the whole sequence so a separate typing indicator can't flash between lines.
+            val deadline = SystemClock.elapsedRealtime() + 15_000
+            var finished = false
+            while (!finished && SystemClock.elapsedRealtime() < deadline) {
+                a.onActivity { screen ->
+                    val messages = screen.findViewById<ViewGroup>(R.id.welcomeSamples)
+                        .descendants.filterIsInstance<TextView>().toList()
+                    assertEquals(7,messages.size)
+                    assertTrue(messages.all { it is com.securelegion.design.SampleLine })
+                    finished = messages.all { it.isShown && (it as com.securelegion.design.SampleLine).frame == 16 }
+                }
+                if (!finished) SystemClock.sleep(50)
+            }
+            assertTrue("All welcome messages should finish revealing",finished)
+        }
+        ActivityScenario.launch(RestoreAccountActivity::class.java).use { a ->
+            a.onActivity { screen ->
+                val fields = screen.findViewById<ViewGroup>(R.id.wordRows).descendants
+                    .filterIsInstance<android.widget.EditText>().toList()
+                assertEquals(12,fields.size)
+                assertTrue(fields.none { it.isSaveEnabled })
+                val values = (1..12).map { "test$it" }
+                fields.first().setText(values.joinToString("  \n"))
+                assertEquals(values,fields.map { it.text.toString() })
+            }
+        }
+    }
+
+    @Test fun localScreens() {
+        val keys = freshAccount()
+        val db = SecureLegionDatabase.getInstance(app,keys.getDatabasePassphrase())
+        runBlocking {
+            for (i in 0..11) {
+                val ed = (RustBridge.generateKeypair()[0] as ByteArray)
+                val b64 = Base64.encodeToString(ed,Base64.NO_WRAP)
+                db.contactDao().insertContact(Contact(displayName = ('A'+i) + "lex " + i,solanaAddress = "local-$i",
+                    publicKeyBase64 = b64,x25519PublicKeyBase64 = b64,kyberPublicKeyBase64 = b64,
+                    friendRequestOnion = "fixture$i.onion",messagingOnion = "msg$i.onion",
+                    addedTimestamp = 1,friendshipStatus = Contact.FRIENDSHIP_CONFIRMED,isPinned = i < 3))
+            }
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { a ->
+            a.preview("home")
+            a.onActivity {
+                assertTrue(it.findViewById<View>(R.id.homeSettings).isShown)
+                it.findViewById<View>(R.id.tabGroups).performClick()
+            }
+            a.preview("groups")
+            a.onActivity {
+                it.findViewById<View>(R.id.homeSearch).performClick()
+                it.findViewById<View>(R.id.navMessages).performClick()
+                assertFalse(it.findViewById<View>(R.id.searchBar).isShown)
+                it.findViewById<View>(R.id.navContacts).performClick()
+            }
+            a.preview("contacts")
+            SystemClock.sleep(950)
+            a.onActivity {
+                val panel = it.findViewById<View>(R.id.peoplePanel)
+                val insets = androidx.core.view.ViewCompat.getRootWindowInsets(panel)
+                assertFalse("Search keyboard remained after leaving search",
+                    insets?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true)
+                assertTrue(it.findViewById<View>(R.id.requestsBell).isShown)
+                it.findViewById<View>(R.id.requestsBell).performClick()
+            }
+            a.preview("requests")
+        }
+        ActivityScenario.launch(SecurityModeActivity::class.java).use { it.preview("security") }
+        ActivityScenario.launch(PremiumActivity::class.java).use { it.preview("premium") }
+        ActivityScenario.launch(DiscreetActivity::class.java).use { it.preview("discreet") }
+        ActivityScenario.launch(LibraryActivity::class.java).use { a ->
+            a.preview("vault")
+            a.onActivity {
+                assertTrue(it.label("Create Vault").isShown)
+                assertFalse(it.label("Create Vault").isEnabled)
+                assertTrue(it.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+            }
+        }
+        ActivityScenario.launch(QrSettingsActivity::class.java).use { a ->
+            a.preview("qr")
+            a.onActivity {
+                val prefs = it.getSharedPreferences("security_prefs",0)
+                val old = prefs.getLong("pin_rotation_interval_ms",-1)
+                it.label("Unlimited").performClick()
+                assertEquals(0,prefs.getInt("pin_max_uses",-2))
+                assertEquals(old,prefs.getLong("pin_rotation_interval_ms",-1))
+            }
+        }
+        ActivityScenario.launch(AddGroupMembersActivity::class.java).use { it.preview("members") }
+        ActivityScenario.launch(AppearanceActivity::class.java).use { it.preview("style") }
+        val intent = Intent(app,CalculatorActivity::class.java).putExtra("preview",true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<CalculatorActivity>(intent).use { a ->
+            a.onActivity { calc ->
+                val zero = (calc.window.decorView as ViewGroup).descendants.filterIsInstance<TextView>()
+                    .single { it.isClickable && it.text.toString() == "0" }
+                repeat(3) { assertTrue(zero.performClick()) }
+                assertTrue(calc.label("000").isShown)
+                listOf("2","1","6").forEach { calc.label(it).performClick() }
+                assertTrue(calc.label("000216").isShown)
+                calc.label("AC").performClick()
+                listOf("6","×","7","=").forEach { calc.label(it).performClick() }
+                assertTrue(calc.label("42").isShown)
+                val seven = calc.label("7")
+                assertTrue("Number key must be square", kotlin.math.abs(seven.width-seven.height) <= 1)
+            }
+            a.preview("calc")
+            a.moveToState(Lifecycle.State.CREATED)
+            a.moveToState(Lifecycle.State.RESUMED)
+            a.onActivity {
+                assertTrue(it.label("0").isShown)
+                val close = (it.window.decorView as ViewGroup).descendants.single { v -> v.contentDescription == "Close preview" }
+                assertTrue(close.isShown && close.performClick())
+                assertTrue(it.isFinishing)
+            }
+        }
+    }
+
+    @Test fun launcherChoice() {
+        freshAccount()
+        val pm = app.packageManager
+        fun verify(calculator: Boolean) {
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
+            val entry = pm.queryIntentActivities(intent,0).single()
+            val alias = if (calculator) "com.securelegion.CalculatorLauncher" else "com.securelegion.SecureLauncher"
+            assertEquals(alias,entry.activityInfo.name)
+            assertEquals("com.securelegion.SplashActivity",entry.activityInfo.targetActivity)
+            assertEquals(alias,pm.getLaunchIntentForPackage(app.packageName)?.component?.className)
+            assertEquals(if (calculator) "Calculator" else app.applicationInfo.loadLabel(pm).toString(),entry.loadLabel(pm).toString())
+            assertEquals(if (calculator) R.mipmap.secure_calculator_launcher else R.mipmap.ic_launcher_secure,entry.iconResource)
+            assertEquals(calculator,LauncherIcon.selected(app))
+        }
+        verify(false)
+        assertTrue(runCatching { LauncherIcon.select(app,true) }.isFailure)
+        try {
+            Discreet.enable(app,(100000 + SecureRandom().nextInt(900000)).toString(),AppGuard.generation)
+            LauncherIcon.select(app,true)
+            verify(true)
+            LauncherIcon.select(app,false)
+            verify(false)
+            LauncherIcon.select(app,true)
+        } finally { Discreet.disable(app) }
+        verify(false)
+    }
+
+    @Test fun verifierAndBackground() {
+        freshAccount()
+        val epoch = AppGuard.generation
+        val value = "00" + (1000 + SecureRandom().nextInt(8999)).toString()
+        assertTrue(runCatching { Discreet.enable(app,value,epoch-1) }.isFailure)
+        assertFalse(Discreet.active(app))
+        try {
+            Discreet.enable(app,value,epoch)
+            assertTrue(Discreet.active(app))
+            assertFalse(Discreet.generic(app))
+            assertTrue(Discreet.handled(app))
+            assertTrue(Discreet.attempt(app,value))
+            repeat(5) { assertFalse(Discreet.attempt(app,"100000")) }
+            assertFalse(Discreet.attempt(app,value))
+            ActivityScenario.launch(PremiumActivity::class.java).use {
+                it.moveToState(Lifecycle.State.CREATED)
+                assertTrue(SessionManager.needsSignIn)
+                assertTrue(AppGuard.generation > epoch)
+            }
+        } finally { Discreet.disable(app) }
+    }
+}
