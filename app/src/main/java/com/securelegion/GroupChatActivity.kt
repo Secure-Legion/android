@@ -15,6 +15,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.securelegion.database.GroupNameExchange
+import com.securelegion.database.GroupMemberLabels
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.sqlite.db.SimpleSQLiteQuery
@@ -104,6 +107,13 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_group_chat)
+        lifecycleScope.launch {
+            repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+                GroupNameExchange.changes.collect { changed ->
+                    if (changed == groupId) loadMessages()
+                }
+            }
+        }
 
         groupId = intent.getStringExtra(EXTRA_GROUP_ID)
         groupName = intent.getStringExtra(EXTRA_GROUP_NAME) ?: "Group"
@@ -334,31 +344,6 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
     private var loadingOlder = false
     private var readJob: kotlinx.coroutines.Job? = null
 
-    /** Resolve only the same signing identity. A linked device may have its
-     * authenticated contact copy without a normal contacts row. */
-    private fun linkedNames(db: SecureLegionDatabase, keys: List<String>): Map<String, String> {
-        if (keys.isEmpty()) return emptyMap()
-        val sql = db.openHelper.readableDatabase
-        if (!sql.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='linked_chat_contacts'")
-                .use { it.moveToFirst() }) return emptyMap()
-        val result = mutableMapOf<String, String>()
-        for (batch in keys.distinct().chunked(100)) {
-            val markers = batch.joinToString(",") { "?" }
-            sql.query(SimpleSQLiteQuery(
-                "SELECT account_ed,display_name FROM linked_chat_contacts WHERE blocked=0 " +
-                "AND account_ed IN ($markers)", batch.toTypedArray())).use { cursor ->
-                while (cursor.moveToNext()) result[cursor.getString(0)] = cursor.getString(1)
-            }
-        }
-        return result
-    }
-
-    private fun signingKey(hex: String): String {
-        require(hex.matches(Regex("[0-9a-fA-F]{64}")))
-        return android.util.Base64.encodeToString(
-            hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray(), android.util.Base64.NO_WRAP)
-    }
-
     private fun showDeliveryCounts() {
         val id = groupId ?: return
         if (packageName != "com.securelegion.fdroid.pqtest") return
@@ -446,26 +431,14 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                         val ownHex = account.joinToString("") {
                             "%02x".format(it.toInt() and 255)
                         }
-                        val linked = linkedNames(db, (0 until members.length()).map {
-                            signingKey(members.getJSONObject(it).getString("pubkey_hex"))
-                        })
-                        val names = HashMap<String, String>()
-                        val photos = HashMap<String, String?>()
+                        val labels = GroupMemberLabels.resolve(db, currentGroupId, account, summary, fallback)
                         var ownId: String? = null
                         for (index in 0 until members.length()) {
                             val member = members.getJSONObject(index)
-                            val pubkey = member.getString("pubkey_hex")
-                            val id = member.getString("device_id")
-                            if (pubkey == ownHex) ownId = id
-                            val peer = db.groupPeerDao().getByGroupAndPubkey(
-                                currentGroupId, pubkey)
-                            val key = signingKey(pubkey)
-                            val contact = db.contactDao().getContactByPublicKey(key)
-                                ?: db.contactDao().getContactByPublicKey(key.trimEnd('='))
-                            names[id] = if (contact?.isBlocked == true) fallback else
-                                GroupReceiptRules.displayName(id, pubkey, fallback,
-                                    contact?.nickname, contact?.displayName, linked[key], peer?.displayName)
-                            photos[id] = peer?.profilePictureBase64 ?: contact?.profilePictureBase64
+                            if (member.getString("pubkey_hex") == ownHex) {
+                                ownId = member.getString("device_id")
+                                break
+                            }
                         }
                         myPubkeyHex = ownHex
                         myDeviceIdHex = ownId
@@ -474,9 +447,9 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                             val sticker = GroupReceiptRules.stickerAsset(msg.text)
                             GroupChatMessage(messageId = msg.id, text = sticker ?: msg.text,
                                 timestamp = msg.timestampMs, isSentByMe = isMe,
-                                senderName = if (isMe) "" else names[msg.author] ?: fallback,
+                                senderName = if (isMe) "" else labels[msg.author]?.name ?: fallback,
                                 senderId = msg.author,
-                                senderProfilePhotoBase64 = if (isMe) null else photos[msg.author],
+                                senderProfilePhotoBase64 = if (isMe) null else labels[msg.author]?.photo,
                                 awaitingReceipt = isMe && msg.deliveryStatus == "Pending",
                                 failed = isMe && msg.deliveryStatus == "Not delivered",
                                 messageType = if (sticker == null) "TEXT" else "STICKER")
@@ -530,8 +503,8 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                     myDeviceIdHex = myEntry?.deviceIdHex
 
                     // Build deviceIdHex → displayName and deviceIdHex → profilePhoto maps
-                    val linked = linkedNames(db, members.mapNotNull {
-                        runCatching { signingKey(it.pubkeyHex) }.getOrNull()
+                    val linked = GroupMemberLabels.linkedNames(db, members.mapNotNull {
+                        runCatching { GroupMemberLabels.signingKey(it.pubkeyHex) }.getOrNull()
                     })
                     val nameMap = mutableMapOf<String, String>()
                     val photoMap = mutableMapOf<String, String?>()
@@ -1057,6 +1030,7 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
 
     override fun onResume() {
         super.onResume()
+        GroupNameExchange.viewing = groupId
         deliveryNetwork = MessageDeliveryUi.registerNetworkChangeCallback(this) {
             if (!isFinishing && !isDestroyed && ::messageAdapter.isInitialized) {
                 messagesRecyclerView.post { messageAdapter.refreshDeliveryLabels() }
@@ -1126,6 +1100,7 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
     }
 
     override fun onPause() {
+        if (GroupNameExchange.viewing == groupId) GroupNameExchange.viewing = null
         MessageDeliveryUi.unregisterNetworkChangeCallback(this, deliveryNetwork)
         deliveryNetwork = null
         super.onPause()

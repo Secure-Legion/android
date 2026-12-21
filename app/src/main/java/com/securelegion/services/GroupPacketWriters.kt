@@ -1,5 +1,6 @@
 package com.securelegion.services
 
+import com.securelegion.database.GroupNameExchange
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,6 +25,21 @@ internal class GroupPacketWriters(private val scope: CoroutineScope) {
             }
         }
     }
+    // Never let a profile lookup occupy a message or receipt writer.
+    val groupNames = GroupNameExchange()
+    private val names = kotlinx.coroutines.channels.Channel<suspend () -> Unit>(8)
+    private val nameJobs = List(2) {
+        scope.launch(Dispatchers.IO) {
+            for (work in names) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                try { work() }
+                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { /* Discovery is best effort. */ }
+            }
+        }
+    }
+    fun profile(work: suspend () -> Unit) { names.trySend(work) }
+
     private var promotion: Job? = null
 
     fun reply(work: suspend () -> Unit): Boolean = responses.trySend(work).isSuccess
@@ -40,10 +56,13 @@ internal class GroupPacketWriters(private val scope: CoroutineScope) {
     }
 
     suspend fun stop() {
+        names.cancel()
+        nameJobs.forEach { it.cancel() }
         responses.cancel()
         responseJobs.forEach { it.cancel() }
         promotion?.cancel()
         jobs.values.forEach { it.cancel() }
+        nameJobs.forEach { it.cancelAndJoin() }
         responseJobs.forEach { it.cancelAndJoin() }
         promotion?.cancelAndJoin()
         jobs.values.forEach { it.cancelAndJoin() }

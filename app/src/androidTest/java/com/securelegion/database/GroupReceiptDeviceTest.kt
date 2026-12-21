@@ -114,6 +114,144 @@ class GroupReceiptDeviceTest {
         } }
     }
 
+    private fun pairedGroup(test: (Peer, Peer, String) -> Unit) = isolated { a, b ->
+        val group = a.groups.createGroup("Test", a.account, a.device)
+        a.groups.inviteMember(group, a.account, b.account, a.device)
+        a.settle(b.receive(a.next()))
+        val exchange = GroupNameExchange()
+        GroupNameExchange.viewing = group
+        try {
+            assertTrue(exchange.plan(a.db, a.account, a.device).isEmpty())
+            assertTrue(b.groups.acceptInvite(group, b.account, b.device))
+            b.settle(a.receive(b.next()))
+            test(a, b, group)
+        } finally {
+            GroupNameExchange.viewing = null
+        }
+    }
+
+    private fun Peer.profileCounts(): List<Int> = listOf("crdt_op_log", "delegated_group_inbound_receipts",
+        "delegated_group_delivery_batches", "delegated_group_message_outbox", "delegated_group_inbox",
+        "delegated_group_delivery_progress").map { table ->
+        sql.query("SELECT count(*) FROM $table").use { it.moveToFirst(); it.getInt(0) }
+    }
+
+    private fun Peer.labels(group: String) = kotlinx.coroutines.runBlocking {
+        GroupMemberLabels.resolve(db, group, account, groups.read(group, account), "Group member")
+    }
+
+    private fun Peer.control(exchange: GroupNameExchange, packet: GroupNameExchange.Packet,
+                             username: () -> String? = { error("unexpected local name lookup") }) =
+        exchange.handle(db, account, device, DeviceGroupFrame.parse(packet.wire), username)
+
+    @Test fun nonContactsRenameAndClearWithoutRewritingHistory() = pairedGroup { a, b, group ->
+        b.send(group, "original")
+        b.settle(a.receive(b.next()))
+        val message = a.groups.display(group, a.account).messages.single()
+        fun label() = a.labels(group).getValue(message.author).name
+        assertEquals("Group member", label())
+        val beforeA = a.profileCounts()
+        val beforeB = b.profileCounts()
+        var now = System.currentTimeMillis()
+        val requester = GroupNameExchange { now }
+        val responder = GroupNameExchange { now }
+        fun update(name: String) {
+            GroupNameExchange.viewing = group
+            val request = requester.plan(a.db, a.account, a.device).single()
+            assertTrue(requester.stillAuthorized(a.db, a.account, a.device, request))
+            val query = DeviceGroupFrame.parse(request.wire)
+            assertEquals(Kind.NAME_REQUEST, query.kind)
+            assertEquals(70, query.openChunk(b.device).size)
+            assertTrue(runCatching { DeviceGroupFrame.committedAck(query, b.account, b.device, b.roster) }.isFailure)
+            GroupNameExchange.viewing = null
+            val response = checkNotNull(b.control(responder, request) { name })
+            assertTrue(responder.stillAuthorized(b.db, b.account, b.device, response))
+            val answer = DeviceGroupFrame.parse(response.wire)
+            assertEquals(Kind.NAME_REPLY, answer.kind)
+            assertEquals(135, answer.openChunk(a.device).size)
+            assertNull(a.control(requester, response))
+            assertTrue(runCatching { a.control(requester, response) }.isFailure)
+            now += 61_000L
+            assertNull(b.control(GroupNameExchange { now }, request))
+            GroupNameExchange.viewing = group
+            assertTrue(requester.plan(a.db, a.account, a.device).isEmpty())
+        }
+        update("Luna")
+        assertEquals("Luna", label())
+        now += 15 * 60_000L
+        update("Nova")
+        fun cached(time: Long) = GroupNameExchange.names(a.db, group, a.account,
+            a.groups.read(group, a.account), now = time)
+        assertEquals("Nova", cached(now).values.single())
+        assertTrue(cached(now + 86_400_000).isEmpty())
+        now += 16 * 60_000L
+        assertTrue(GroupNameExchange { now }.plan(a.db, a.account, a.device).isEmpty())
+        now += 45 * 60_000L
+        update("")
+        assertEquals("", cached(now).values.single())
+        assertEquals(beforeA, a.profileCounts())
+        assertEquals(beforeB, b.profileCounts())
+        assertEquals(message, a.groups.display(group, a.account).messages.single())
+    }
+
+    @Test fun privateAliasAndBlockOverrideSharedName() = pairedGroup { a, b, group ->
+        b.send(group, "before")
+        b.settle(a.receive(b.next()))
+        val author = a.groups.display(group, a.account).messages.single().author
+        fun label() = a.labels(group).getValue(author).name
+        val requester = GroupNameExchange()
+        val responder = GroupNameExchange()
+        val query = requester.plan(a.db, a.account, a.device).single()
+        val reply = checkNotNull(b.control(responder, query) { "Chosen" })
+        a.control(requester, reply)
+        assertEquals("Chosen", label())
+        kotlinx.coroutines.runBlocking {
+            a.db.contactDao().insertContact(com.securelegion.database.entities.Contact(
+                publicKeyBase64 = b64(b.account).trimEnd('='), displayName = "Saved", nickname = "Private",
+                solanaAddress = "local", x25519PublicKeyBase64 = b64(b.device.encryptionPublicKey),
+                addedTimestamp = System.currentTimeMillis()))
+        }
+        assertEquals("Private", label())
+        val reverse = responder.plan(b.db, b.account, b.device).single()
+        val own = checkNotNull(a.control(requester, reverse) { "Owner" })
+        b.control(responder, own)
+        assertEquals("Owner", GroupNameExchange.names(b.db, group, b.account,
+            b.groups.read(group, b.account)).values.single())
+        a.sql.execSQL("UPDATE contacts SET isBlocked=1")
+        assertEquals("Group member", label())
+        assertFalse(requester.stillAuthorized(a.db, a.account, a.device, own))
+        assertTrue(runCatching { a.control(requester, reverse) { "Owner" } }.isFailure)
+        assertTrue(GroupNameExchange.names(a.db, group, a.account,
+            a.groups.read(group, a.account)).isEmpty())
+    }
+
+    @Test fun refusedAndStaleProfilesCannotBlockOrdinaryMessages() = pairedGroup { a, b, group ->
+        var now = System.currentTimeMillis()
+        val requester = GroupNameExchange { now }
+        val responder = GroupNameExchange { now }
+        val packet = requester.plan(a.db, a.account, a.device).single()
+        val reply = checkNotNull(b.control(responder, packet) { "Account" })
+        val bad = reply.wire.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() }
+        assertTrue(runCatching { a.control(requester, reply.copy(wire = bad)) }.isFailure)
+        assertFalse(responder.stillAuthorized(b.db, b.account, b.device, reply.copy(membership = "old")))
+        assertFalse(responder.stillAuthorized(b.db, b.account, b.device, reply.copy(recipientRosterHash = ByteArray(32))))
+        now += 121_000L
+        val retry = requester.plan(a.db, a.account, a.device).single()
+        assertTrue(runCatching { a.control(requester, reply) }.isFailure)
+        assertFalse(requester.stillAuthorized(a.db, a.account, a.device, packet))
+        val updated = checkNotNull(b.control(responder, retry) { "New name" })
+        b.sql.execSQL("UPDATE authorized_devices SET expiresAtMs=1 WHERE isSelf=1")
+        assertFalse(responder.stillAuthorized(b.db, b.account, b.device, updated))
+        b.sql.execSQL("UPDATE authorized_devices SET expiresAtMs=? WHERE isSelf=1", arrayOf(now + 86_400_000))
+        now += 301_000L
+        assertTrue(runCatching { a.control(requester, updated) }.isFailure)
+        assertTrue(GroupNameExchange.names(a.db, group, a.account, a.groups.read(group, a.account)).isEmpty())
+        a.send(group, "after")
+        a.settle(b.receive(a.next()))
+        assertEquals("after", b.groups.display(group, b.account).messages.single().text)
+        assertNotEquals("Pending", a.groups.display(group, a.account).messages.single().deliveryStatus)
+    }
+
     @Test fun droppedReplyReturnsExactReceiptAndClearsOnlyAfterVerification() = isolated { a, b ->
         val group = a.groups.createGroup("Fixture", a.account, a.device)
         a.groups.inviteMember(group, a.account, b.account, a.device)

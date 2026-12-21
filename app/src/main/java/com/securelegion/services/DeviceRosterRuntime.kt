@@ -10,6 +10,7 @@ import com.securelegion.crypto.LinkedProfileCredentialStore
 import com.securelegion.crypto.LinkedProfileContentCrypto
 import com.securelegion.crypto.LocalDeviceIdentity
 import com.securelegion.crypto.RustBridge
+import com.securelegion.database.GroupNameExchange
 import com.securelegion.database.DeviceRosterStore
 import com.securelegion.database.DeviceChatDeliveryStore
 import com.securelegion.database.DelegatedGroupReceiver
@@ -657,6 +658,18 @@ internal class DeviceRosterRuntime(private val context: Context) {
         }
     }
 
+    private fun writeName(writers: GroupPacketWriters, database: SecureLegionDatabase,
+                          account: ByteArray, identity: LocalDeviceIdentity,
+                          packet: GroupNameExchange.Packet) {
+        writers.profile {
+            if (!SessionManager.isUnlocked(context) ||
+                !writers.groupNames.stillAuthorized(database, account, identity, packet)) return@profile
+            if (kotlin.coroutines.coroutineContext.isActive && SessionManager.isUnlocked(context) &&
+                networkReady() && (directArti || TorService.getTransportGate()?.isOpenNow() == true))
+                RustBridge.sendDeviceOnionFrame(packet.onion, packet.wire)
+        }
+    }
+
     private fun handleGroupFrame(writers: GroupPacketWriters, wire: ByteArray, account: ByteArray,
                                  identity: LocalDeviceIdentity,
                                  roster: DeviceRosterStore,
@@ -664,6 +677,17 @@ internal class DeviceRosterRuntime(private val context: Context) {
                                  delivery: DelegatedGroupDeliveryStore,
                                  database: SecureLegionDatabase) {
         val incoming = DeviceGroupFrame.parse(wire)
+        if (incoming.kind.isName) {
+            if (!SessionManager.isUnlocked(context)) return
+            val packet = writers.groupNames.handle(database, account, identity, incoming) {
+                val km = KeyManager.getInstance(context)
+                if (SessionManager.isUnlocked(context) && km.isInitialized() &&
+                    km.getSigningPublicKey().contentEquals(account)) km.getUsername()
+                else null
+            }
+            if (packet != null) writeName(writers, database, account, identity, packet)
+            return
+        }
         if (incoming.kind == DeviceGroupFrame.Kind.PROOF_REQUEST) {
             DelegatedGroupProofExchange(database).respond(incoming, account,
                 identity)?.let { (onion, reply) ->
@@ -732,6 +756,11 @@ internal class DeviceRosterRuntime(private val context: Context) {
                           database: SecureLegionDatabase,
                           nowMs: Long) {
         if (!roster.isLocalAuthorized(account, identity.deviceId, 0x04, nowMs)) return
+        if (GroupNameExchange.viewing != null && networkReady() && SessionManager.isUnlocked(context)) {
+            runCatching { writers.groupNames.plan(database, account, identity, nowMs) }.getOrNull()?.forEach {
+                writeName(writers, database, account, identity, it)
+            }
+        }
         if (nowMs >= nextAccountAckScanMs) {
             nextAccountAckScanMs = nowMs + 10_000L
             writers.promote {

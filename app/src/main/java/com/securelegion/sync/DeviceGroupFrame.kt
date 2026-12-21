@@ -28,7 +28,8 @@ internal class DeviceGroupFrame private constructor(
 ) {
     enum class Kind(val code: Int) {
         DATA(1), DEVICE_STORAGE_ACK(2), REINVITATION(3),
-        ACCOUNT_STORAGE_ACK(4), PROOF_REQUEST(5), PROOF_RESPONSE(6);
+        ACCOUNT_STORAGE_ACK(4), PROOF_REQUEST(5), PROOF_RESPONSE(6), NAME_REQUEST(7), NAME_REPLY(8);
+        val isName: Boolean get() = this == NAME_REQUEST || this == NAME_REPLY
         companion object { fun from(code: Int) = entries.firstOrNull { it.code == code } }
     }
 
@@ -51,7 +52,7 @@ internal class DeviceGroupFrame private constructor(
     }
 
     fun acknowledges(original: DeviceGroupFrame): Boolean = isAcknowledgment &&
-        original.carriesData && senderAccount.contentEquals(original.recipientAccount) &&
+        original.carriesData && !original.kind.isName && senderAccount.contentEquals(original.recipientAccount) &&
         recipientAccount.contentEquals(original.senderAccount) &&
         senderDeviceId == original.recipientDeviceId &&
         recipientDeviceId == original.senderDeviceId &&
@@ -140,6 +141,8 @@ internal class DeviceGroupFrame private constructor(
                 (!isAck(kind) || index == 0) &&
                 (kind != Kind.PROOF_REQUEST || count == 1 && total <= 519) &&
                 (kind != Kind.PROOF_RESPONSE || count == 1 && total <= 2164) &&
+                (kind != Kind.NAME_REQUEST || count == 1 && total == 70) &&
+                (kind != Kind.NAME_REPLY || count == 1 && total == 135) &&
                 payloadLength == (if (isAck(kind)) 0L else
                     (HYBRID_BYTES + minOf(CHUNK_BYTES, total - index * CHUNK_BYTES) +
                         AEAD_OVERHEAD).toLong()) &&
@@ -163,7 +166,7 @@ internal class DeviceGroupFrame private constructor(
                          identity: LocalDeviceIdentity, signedRoster: ByteArray,
                          accountStored: Boolean = false,
                          nowMs: Long = System.currentTimeMillis()): DeviceGroupFrame {
-            require(original.carriesData && localAccount.size == 32 &&
+            require(original.carriesData && !original.kind.isName && localAccount.size == 32 &&
                 original.recipientAccount.contentEquals(localAccount) &&
                 original.recipientDeviceId == identity.deviceId &&
                 signedRoster.size in 1..MAX_ROSTER_BYTES && nowMs in 1..MAX_SAFE_INTEGER)
@@ -237,7 +240,9 @@ internal class DeviceGroupFrame private constructor(
                 plaintext.size == minOf(CHUNK_BYTES,
                     bundleLength - chunkIndex * CHUNK_BYTES) &&
                 (kind != Kind.PROOF_REQUEST || count == 1 && bundleLength <= 519) &&
-                (kind != Kind.PROOF_RESPONSE || count == 1 && bundleLength <= 2164))
+                (kind != Kind.PROOF_RESPONSE || count == 1 && bundleLength <= 2164) &&
+                (kind != Kind.NAME_REQUEST || count == 1 && bundleLength == 70) &&
+                (kind != Kind.NAME_REPLY || count == 1 && bundleLength == 135))
             val hybridResult = RustBridge.hybridEncapsulate(recipientX, recipientKem)
             if (hybridResult.size != 64 + HYBRID_BYTES) {
                 hybridResult.fill(0)

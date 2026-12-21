@@ -8,6 +8,9 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.securelegion.database.GroupNameExchange
+import com.securelegion.database.GroupMemberLabels
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.securelegion.adapters.GroupMemberAdapter
@@ -100,6 +103,13 @@ class GroupMembersActivity : BaseActivity() {
         setupClickListeners()
         setupRecyclerView()
         setupAlphabetIndex()
+        lifecycleScope.launch {
+            repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+                GroupNameExchange.changes.collect { changed ->
+                    if (changed == groupId) loadGroupMembers()
+                }
+            }
+        }
         loadGroupMembers()
     }
 
@@ -266,6 +276,9 @@ class GroupMembersActivity : BaseActivity() {
                             keyManager.getSigningPublicKey())
                         val ownHex = keyManager.getSigningPublicKey()
                             .joinToString("") { "%02x".format(it) }
+                        val fallback = getString(R.string.group_member_unknown)
+                        val labels = GroupMemberLabels.resolve(database, currentGroupId,
+                            keyManager.getSigningPublicKey(), summary, fallback)
                         val native = summary.getJSONArray("members")
                         val memberList = (0 until native.length()).mapNotNull { index ->
                             val row = native.getJSONObject(index)
@@ -274,22 +287,16 @@ class GroupMembersActivity : BaseActivity() {
                             val pubkeyHex = row.getString("pubkey_hex")
                             val deviceId = row.getString("device_id")
                             val isMe = pubkeyHex == ownHex
-                            val contact = if (isMe) null else database.contactDao()
-                                .getContactByPublicKey(android.util.Base64.encodeToString(
-                                    pubkeyHex.chunked(2).map { it.toInt(16).toByte() }
-                                        .toByteArray(), android.util.Base64.NO_WRAP))
+                            val label = labels[deviceId]
                             GroupMemberItem(pubkeyHex = pubkeyHex,
                                 deviceIdHex = deviceId,
-                                displayName = if (isMe) "You" else contact?.displayName
-                                    ?: database.groupPeerDao().getByGroupAndPubkey(
-                                        currentGroupId, pubkeyHex)?.displayName
-                                    ?: deviceId.take(16) + "...",
+                                displayName = if (isMe) "You" else label?.name ?: fallback,
                                 role = if (row.getBoolean("accepted")) row.getString("role")
                                     else "Pending",
                                 isMe = isMe, accepted = row.getBoolean("accepted"),
                                 isMuted = getSharedPreferences("group_member_mute", MODE_PRIVATE)
                                     .getBoolean("mute_${currentGroupId}_$pubkeyHex", false),
-                                profilePhotoBase64 = contact?.profilePictureBase64)
+                                profilePhotoBase64 = if (isMe) null else label?.photo)
                         }
                         return@withContext Triple(memberList,
                             summary.getString("our_role"), true)

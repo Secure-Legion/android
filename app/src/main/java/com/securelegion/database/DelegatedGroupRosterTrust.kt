@@ -127,7 +127,7 @@ internal class DelegatedGroupRosterTrust(private val database: SecureLegionDatab
         throw IllegalArgumentException("Untrusted group sender")
     }
 
-    private fun verify(encoded: ByteArray, account: ByteArray,
+    internal fun verify(encoded: ByteArray, account: ByteArray,
                        previous: ByteArray?, nowMs: Long): JSONObject {
         val request = JSONObject().put("operation", "verify_roster")
             .put("roster", b64(encoded)).put("pinned_account", b64(account))
