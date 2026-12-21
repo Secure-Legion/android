@@ -22,8 +22,11 @@ import com.securelegion.database.SecureLegionDatabase
 import com.securelegion.database.DelegatedGroupStateStore
 import com.securelegion.database.DelegatedGroupMessageOutbox
 import com.securelegion.crypto.LocalDeviceIdentity
-import androidx.sqlite.db.SimpleSQLiteQuery
+import com.securelegion.database.GroupHistoryWindow
 import com.securelegion.database.entities.Contact
+import com.securelegion.database.GroupReceiptRules
+import com.securelegion.utils.MessageDeliveryUi
+import kotlin.coroutines.cancellation.CancellationException
 import com.securelegion.database.entities.ed25519PublicKeyBytes
 import com.securelegion.services.CrdtGroupManager
 import com.securelegion.services.TorService
@@ -36,6 +39,7 @@ import com.securelegion.utils.applySlideInTransition
 import com.securelegion.utils.GlassDialog
 import com.securelegion.utils.ThemedToast
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -266,6 +270,11 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
         messagesRecyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 val lm = recyclerView.layoutManager as? LinearLayoutManager ?: return
+                if (dy < 0 && hasOlder && !loadingOlder && lm.findFirstVisibleItemPosition() in 0..8) {
+                    loadingOlder = true
+                    historyLimit += GroupHistoryWindow.PAGE_SIZE
+                    loadMessages()
+                }
                 val lastVisible = lm.findLastVisibleItemPosition()
                 val totalItems = lm.itemCount
                 val farFromBottom = totalItems - lastVisible > 5
@@ -313,17 +322,32 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
         }
     }
 
+    private var deliveryNetwork: android.net.ConnectivityManager.NetworkCallback? = null
+    private var loadRevision = 0L
+    private var historyLimit = GroupHistoryWindow.PAGE_SIZE
+    private var historyIndex: GroupHistoryWindow.Index? = null
+    private var hasOlder = false
+    private var loadingOlder = false
+    private var readJob: kotlinx.coroutines.Job? = null
+
     private fun loadMessages() {
         val currentGroupId = groupId ?: return
+        val revision = ++loadRevision
+        val fallback = getString(R.string.group_member_unknown)
+        val limit = historyLimit
+        val indexHint = historyIndex
 
-        lifecycleScope.launch {
+        readJob?.cancel()
+        readJob = lifecycleScope.launch {
             try {
                 data class LoadResult(
                     val messages: List<GroupChatMessage>,
                     val pendingInvite: Boolean,
                     val canSend: Boolean,
                     val resolvedName: String? = null,
-                    val sendHint: String? = null
+                    val sendHint: String? = null,
+                    val hasOlder: Boolean = false,
+                    val historyIndex: GroupHistoryWindow.Index? = null
                 )
 
                 val result = withContext(Dispatchers.IO) {
@@ -332,15 +356,17 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                     val delegated = DelegatedGroupStateStore(db)
                     if (delegated.isAdopted(currentGroupId)) {
                         val account = keyManager.getSigningPublicKey()
-                        var display = delegated.display(currentGroupId, account)
+                        fun readWindow() = delegated.display(currentGroupId, account,
+                            limit = limit, index = indexHint, checkActive = { ensureActive() })
+                        var display = try { readWindow() }
+                            catch (_: DelegatedGroupStateStore.SnapshotChanged) { readWindow() }
                         if (display.summary.getBoolean("pending_invite")) {
                             runCatching {
                                 val identity = LocalDeviceIdentity.loadExisting(
                                     this@GroupChatActivity)
                                 try { delegated.acceptInvite(currentGroupId, account, identity) }
                                 finally { identity.close() }
-                            }.onSuccess { if (it) display = delegated.display(
-                                currentGroupId, account) }
+                            }.onSuccess { if (it) display = readWindow() }
                                 .onFailure { Log.w(TAG, "Group invite remains Pending: ${it.message}") }
                         }
                         val summary = display.summary
@@ -349,6 +375,7 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                             "%02x".format(it.toInt() and 255)
                         }
                         val names = HashMap<String, String>()
+                        val photos = HashMap<String, String?>()
                         var ownId: String? = null
                         for (index in 0 until members.length()) {
                             val member = members.getJSONObject(index)
@@ -357,30 +384,35 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                             if (pubkey == ownHex) ownId = id
                             val peer = db.groupPeerDao().getByGroupAndPubkey(
                                 currentGroupId, pubkey)
-                            names[id] = peer?.displayName ?: id.take(8)
+                            require(pubkey.matches(Regex("[0-9a-fA-F]{64}")))
+                            val key = android.util.Base64.encodeToString(
+                                pubkey.chunked(2).map { it.toInt(16).toByte() }.toByteArray(),
+                                android.util.Base64.NO_WRAP)
+                            val contact = db.contactDao().getContactByPublicKey(key)
+                            names[id] = GroupReceiptRules.displayName(id, pubkey, fallback,
+                                contact?.nickname, contact?.displayName, peer?.displayName)
+                            photos[id] = peer?.profilePictureBase64 ?: contact?.profilePictureBase64
                         }
                         myPubkeyHex = ownHex
                         myDeviceIdHex = ownId
                         val mapped = display.messages.map { msg ->
                             val isMe = msg.author == ownId
-                            val text = msg.deliveryStatus?.let { "${msg.text} · $it" }
-                                ?: msg.text
-                            GroupChatMessage(messageId = msg.id, text = text,
+                            val sticker = GroupReceiptRules.stickerAsset(msg.text)
+                            GroupChatMessage(messageId = msg.id, text = sticker ?: msg.text,
                                 timestamp = msg.timestampMs, isSentByMe = isMe,
-                                senderName = if (isMe) "" else
-                                    names[msg.author] ?: msg.author.take(8),
-                                messageType = "TEXT")
+                                senderName = if (isMe) "" else names[msg.author] ?: fallback,
+                                senderId = msg.author,
+                                senderProfilePhotoBase64 = if (isMe) null else photos[msg.author],
+                                awaitingReceipt = isMe && msg.deliveryStatus == "Pending",
+                                failed = isMe && msg.deliveryStatus == "Not delivered",
+                                messageType = if (sticker == null) "TEXT" else "STICKER")
                         }.toMutableList()
-                        db.openHelper.readableDatabase.query(SimpleSQLiteQuery(
-                            "SELECT id,text,created_at_ms FROM " +
-                                "delegated_group_message_outbox WHERE group_id=? " +
-                                "ORDER BY created_at_ms,id LIMIT 256",
-                            arrayOf(currentGroupId))).use { cursor ->
-                            while (cursor.moveToNext()) mapped.add(GroupChatMessage(
-                                messageId = cursor.getString(0),
-                                text = cursor.getString(1) + " · Pending",
-                                timestamp = cursor.getLong(2), isSentByMe = true,
-                                senderName = "", messageType = "TEXT"))
+                        for (draft in display.drafts) {
+                            val sticker = GroupReceiptRules.stickerAsset(draft.text)
+                            mapped.add(GroupChatMessage(messageId = draft.id,
+                                text = sticker ?: draft.text, awaitingReceipt = true,
+                                timestamp = draft.createdAtMs, isSentByMe = true,
+                                messageType = if (sticker == null) "TEXT" else "STICKER"))
                         }
                         val pending = summary.getBoolean("pending_invite")
                         var allowed = summary.getString("our_role") in
@@ -408,7 +440,8 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                             else -> null
                         }
                         return@withContext LoadResult(mapped.sortedBy { it.timestamp },
-                            pending, allowed, summary.getString("name"), hint)
+                            pending, allowed, summary.getString("name"), hint,
+                            display.hasOlder, display.index)
                     }
                     val mgr = CrdtGroupManager.getInstance(this@GroupChatActivity)
 
@@ -435,15 +468,15 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                             )
                             val contact = db.contactDao().getContactByPublicKey(pubkeyB64)
                             val groupPeer = db.groupPeerDao().getByGroupAndPubkey(currentGroupId, member.pubkeyHex)
-                            val displayName = contact?.displayName
-                                ?: groupPeer?.displayName
-                                ?: member.deviceIdHex.take(8)
+                            val displayName = GroupReceiptRules.displayName(
+                                member.deviceIdHex, member.pubkeyHex, fallback,
+                                contact?.nickname, contact?.displayName, groupPeer?.displayName)
                             nameMap[member.deviceIdHex] = displayName
                             // Photo priority: group peer photo > contact photo > null
                             photoMap[member.deviceIdHex] = groupPeer?.profilePictureBase64
                                 ?: contact?.profilePictureBase64
                         } catch (_: Exception) {
-                            nameMap[member.deviceIdHex] = member.deviceIdHex.take(8)
+                            nameMap[member.deviceIdHex] = fallback
                         }
                     }
 
@@ -503,7 +536,8 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                             timestamp = msg.timestampMs,
                             isSentByMe = isMe,
                             senderName = if (isMe) ""
-                                else nameMap[msg.authorDeviceHex] ?: msg.authorDeviceHex.take(8),
+                                else nameMap[msg.authorDeviceHex] ?: fallback,
+                            senderId = msg.authorDeviceHex,
                             senderProfilePhotoBase64 = if (isMe) null
                                 else photoMap[msg.authorDeviceHex],
                             messageType = when {
@@ -520,7 +554,7 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                         // Extract author device ID from opId format: "authorHex:lamportHex:nonceHex"
                         val authorDeviceHex = op.opId.substringBefore(":")
                         val authorName = if (authorDeviceHex == myDeviceIdHex) "You"
-                            else nameMap[authorDeviceHex] ?: authorDeviceHex.take(8)
+                            else nameMap[authorDeviceHex] ?: fallback
 
                         val text = when (op.opType) {
                             "GroupCreate" -> "$authorName created the group"
@@ -558,6 +592,8 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                 }
 
                 withContext(Dispatchers.Main) {
+                    // A slow pre-receipt page must not restore stale Pending labels.
+                    if (revision != loadRevision || currentGroupId != groupId) return@withContext
                     result.resolvedName?.let {
                         groupName = it
                         groupNameTitle.text = it
@@ -579,18 +615,34 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                         else -> "Message"
                     }
 
-                    messageAdapter.submitList(result.messages)
-                    Log.i(TAG, "Loaded ${result.messages.size} messages for group: $groupName (pending=${result.pendingInvite}, canSend=${result.canSend})")
-
-                    if (result.messages.isNotEmpty()) {
-                        messagesRecyclerView.post {
-                            messagesRecyclerView.smoothScrollToPosition(result.messages.size - 1)
+                    val layout = messagesRecyclerView.layoutManager as LinearLayoutManager
+                    val first = layout.findFirstVisibleItemPosition()
+                    val anchor = messageAdapter.currentList.getOrNull(first)?.messageId
+                    val followEnd = !loadingOlder && !messagesRecyclerView.canScrollVertically(1)
+                    // Items run top to bottom. stackFromEnd only aligns a short list.
+                    val offset = layout.findViewByPosition(first)?.let {
+                        layout.getDecoratedTop(it) - layout.paddingTop
+                    }
+                    messageAdapter.submitList(result.messages) {
+                        if (revision != loadRevision || currentGroupId != groupId) return@submitList
+                        historyIndex = result.historyIndex
+                        hasOlder = result.hasOlder
+                        loadingOlder = false
+                        if (result.messages.isEmpty()) return@submitList
+                        if (followEnd || anchor == null) {
+                            layout.scrollToPosition(result.messages.lastIndex)
+                        } else if (offset != null) {
+                            val position = result.messages.indexOfFirst { it.messageId == anchor }
+                            if (position >= 0) layout.scrollToPositionWithOffset(position, offset)
                         }
                     }
                 }
 
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to load messages", e)
+                if (e is CancellationException) throw e
+                if (revision != loadRevision) return@launch
+                loadingOlder = false
+                Log.e(TAG, "Failed to load group messages")
                 withContext(Dispatchers.Main) {
                     ThemedToast.show(this@GroupChatActivity, "Failed to load messages")
                 }
@@ -657,8 +709,8 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
     }
 
     private fun sendMessage() {
-        val messageText = messageInput.text.toString().trim()
-        if (messageText.isEmpty()) return
+        val messageText = messageInput.text.toString()
+        if (messageText.isBlank()) return
         sendMessageText(messageText, restoreTextOnFailure = true)
         messageInput.setText("")
     }
@@ -927,6 +979,11 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
 
     override fun onResume() {
         super.onResume()
+        deliveryNetwork = MessageDeliveryUi.registerNetworkChangeCallback(this) {
+            if (!isFinishing && !isDestroyed && ::messageAdapter.isInitialized) {
+                messagesRecyclerView.post { messageAdapter.refreshDeliveryLabels() }
+            }
+        }
         val filter = IntentFilter("com.securelegion.NEW_GROUP_MESSAGE")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(groupMessageReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -991,6 +1048,8 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
     }
 
     override fun onPause() {
+        MessageDeliveryUi.unregisterNetworkChangeCallback(this, deliveryNetwork)
+        deliveryNetwork = null
         super.onPause()
         // Clear active-group marker only if it still points at us — avoids
         // clobbering if another GroupChatActivity already took over (e.g. deep

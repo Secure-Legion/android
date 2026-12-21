@@ -12,6 +12,8 @@ import androidx.recyclerview.widget.RecyclerView
 import com.airbnb.lottie.LottieAnimationView
 import com.securelegion.R
 import com.securelegion.design.ChatTints
+import com.securelegion.database.entities.Message
+import com.securelegion.utils.MessageDeliveryUi
 import com.securelegion.views.AvatarView
 import pl.droidsonroids.gif.GifDrawable
 import java.text.SimpleDateFormat
@@ -50,6 +52,29 @@ class GroupMessageAdapter(
             return Color.parseColor(NAME_COLORS[index])
         }
 
+        private fun bindDelivery(view: TextView, message: GroupChatMessage) {
+            (view.getTag(R.id.messageStatus) as? Runnable)?.let { view.removeCallbacks(it) }
+            view.setTag(R.id.messageStatus, null)
+            view.text = ""
+            view.contentDescription = null
+            view.visibility = View.GONE
+            if (!message.isSentByMe || (!message.awaitingReceipt && !message.failed)) return
+            val refresh = Runnable {
+                val label = if (message.failed) R.string.message_status_failed else
+                    MessageDeliveryUi.statusTextRes(view.context, Message.STATUS_PENDING,
+                        true, false, message.timestamp)
+                view.setText(label)
+                view.contentDescription = view.text
+                view.visibility = View.VISIBLE
+            }
+            refresh.run()
+            if (!message.failed) MessageDeliveryUi.millisUntilAckTimeoutRefresh(
+                Message.STATUS_PENDING, true, false, message.timestamp)?.let { ms ->
+                view.setTag(R.id.messageStatus, refresh)
+                view.postDelayed(refresh, ms)
+            }
+        }
+
         private fun formatTimestamp(timestamp: Long): String {
             val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
             return sdf.format(Date(timestamp))
@@ -75,6 +100,12 @@ class GroupMessageAdapter(
                     stickerAnimation.cancelAnimation()
                 }
             }
+        }
+    }
+
+    fun refreshDeliveryLabels() {
+        currentList.forEachIndexed { index, message ->
+            if (message.awaitingReceipt) notifyItemChanged(index)
         }
     }
 
@@ -125,7 +156,7 @@ class GroupMessageAdapter(
             }
             is ReceivedMessageViewHolder -> {
                 holder.bubble.backgroundTintList = chatTints?.incoming
-                val color = generateNameColor(message.senderName)
+                val color = generateNameColor(message.senderId.ifEmpty { message.senderName })
                 holder.senderNameView.setTextColor(chatTints?.senderName(color) ?: color)
                 holder.bind(message, onMessageClick, onMessageLongClick)
             }
@@ -148,8 +179,7 @@ class GroupMessageAdapter(
         ) {
             messageText.text = message.text
             swipeRevealedTime.text = formatTimestamp(message.timestamp)
-            // Hide delivery status for group messages (no per-message ACK in CRDT groups)
-            messageStatus.visibility = View.GONE
+            bindDelivery(messageStatus, message)
 
             itemView.setOnClickListener { onClick(message) }
             itemView.setOnLongClickListener {
@@ -178,7 +208,9 @@ class GroupMessageAdapter(
                 senderAvatar.clearPhoto()
             }
 
-            senderNameView.text = message.senderName.ifEmpty { "Unknown" }
+            senderNameView.text = message.senderName.ifBlank {
+                itemView.context.getString(R.string.group_member_unknown)
+            }
 
             messageText.text = message.text
             swipeRevealedTime.text = formatTimestamp(message.timestamp)
@@ -211,7 +243,7 @@ class GroupMessageAdapter(
             onLongClick: (GroupChatMessage) -> Unit
         ) {
             bindStickerAsset(stickerAnimation, gifImage, message.text)
-            messageStatus.visibility = View.GONE
+            bindDelivery(messageStatus, message)
             swipeRevealedTime.text = formatTimestamp(message.timestamp)
             itemView.setOnClickListener { onClick(message) }
             itemView.setOnLongClickListener {
@@ -222,6 +254,13 @@ class GroupMessageAdapter(
     }
 
     class StickerReceivedMessageViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        // This shared direct-message layout has no author line of its own.
+        private val author = TextView(itemView.context).apply {
+            id = R.id.senderName
+            textSize = 13f
+            setTextColor(context.getColor(R.color.text_primary))
+            (itemView as ViewGroup).addView(this, 0)
+        }
         private val stickerAnimation: LottieAnimationView = itemView.findViewById(R.id.stickerAnimation)
         private val gifImage: ImageView = itemView.findViewById(R.id.gifImage)
         private val swipeRevealedTime: TextView = itemView.findViewById(R.id.swipeRevealedTime)
@@ -231,6 +270,9 @@ class GroupMessageAdapter(
             onClick: (GroupChatMessage) -> Unit,
             onLongClick: (GroupChatMessage) -> Unit
         ) {
+            author.text = message.senderName.ifBlank {
+                itemView.context.getString(R.string.group_member_unknown)
+            }
             bindStickerAsset(stickerAnimation, gifImage, message.text)
             swipeRevealedTime.text = formatTimestamp(message.timestamp)
             itemView.setOnClickListener { onClick(message) }
@@ -239,6 +281,14 @@ class GroupMessageAdapter(
                 true
             }
         }
+    }
+
+    override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
+        holder.itemView.findViewById<TextView>(R.id.messageStatus)?.let { view ->
+            (view.getTag(R.id.messageStatus) as? Runnable)?.let { view.removeCallbacks(it) }
+            view.setTag(R.id.messageStatus, null)
+        }
+        super.onViewRecycled(holder)
     }
 
     private class GroupChatMessageDiffCallback : DiffUtil.ItemCallback<GroupChatMessage>() {
@@ -263,5 +313,8 @@ data class GroupChatMessage(
     val isSentByMe: Boolean,
     val senderName: String = "",
     val senderProfilePhotoBase64: String? = null,
-    val messageType: String = "TEXT" // "TEXT", "SYSTEM", or "STICKER"
+    val messageType: String = "TEXT", // "TEXT", "SYSTEM", or "STICKER"
+    val senderId: String = "",
+    val awaitingReceipt: Boolean = false,
+    val failed: Boolean = false
 )

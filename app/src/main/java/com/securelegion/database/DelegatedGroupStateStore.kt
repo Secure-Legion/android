@@ -18,7 +18,10 @@ internal class DelegatedGroupStateStore(private val database: SecureLegionDataba
     data class DisplayMessage(val id: String, val author: String,
                               val timestampMs: Long, val text: String,
                               val deleted: Boolean, val deliveryStatus: String?)
-    data class DisplayState(val summary: JSONObject, val messages: List<DisplayMessage>)
+    data class DisplayState(val summary: JSONObject, val messages: List<DisplayMessage>,
+                            val drafts: List<DelegatedGroupMessageOutbox.Pending>,
+                            val hasOlder: Boolean, val index: GroupHistoryWindow.Index?)
+    class SnapshotChanged : Exception()
 
     fun createGroup(name: String, account: ByteArray,
                     identity: LocalDeviceIdentity,
@@ -424,7 +427,10 @@ internal class DelegatedGroupStateStore(private val database: SecureLegionDataba
             arrayOf(groupId))).use { it.moveToFirst() }
 
     fun display(groupId: String, account: ByteArray,
-                nowMs: Long = System.currentTimeMillis()): DisplayState {
+                nowMs: Long = System.currentTimeMillis(),
+                limit: Int = GroupHistoryWindow.PAGE_SIZE,
+                index: GroupHistoryWindow.Index? = null,
+                checkActive: () -> Unit = {}): DisplayState {
         val db = database.openHelper.readableDatabase
         val state = loadInTransaction(db, groupId, account, nowMs)
         try {
@@ -438,72 +444,121 @@ internal class DelegatedGroupStateStore(private val database: SecureLegionDataba
             require(marker.first == summary.getString("state_hash") &&
                 marker.second == summary.getInt("op_count"))
             val messages = ArrayList<DisplayMessage>()
-            val page = DeviceGroupProtocolBridge.execute(JSONObject()
-                .put("operation", "read_messages").put("state", state.context)
-                .put("after", JSONObject.NULL).put("limit", 100)
-                .put("include_local_dispositions", true).put("recent", true),
-                groupKey = state.groupKey)
-            val rows = page.getJSONArray("messages")
-            for (index in 0 until rows.length()) {
-                    val row = rows.getJSONObject(index)
-                    val epoch = row.optString("cipher_epoch")
-                    val key = if (epoch.isNotEmpty() && epoch != "null")
-                        db.query(SimpleSQLiteQuery("SELECT secret FROM delegated_group_keys " +
-                            "WHERE group_id=? AND epoch=?", arrayOf(groupId, epoch)))
-                            .use { cursor -> if (cursor.moveToFirst()) cursor.getBlob(0)
-                                else null } else state.groupKey.copyOf()
-                    val deleted = row.getBoolean("deleted")
-                    val text = try {
-                        if (deleted) "Message deleted" else if (key == null) "[Encrypted]"
-                        else runCatching {
-                            val cipher = Base64.decode(row.getString("ciphertext_b64"),
-                                Base64.DEFAULT)
-                            val nonce = Base64.decode(row.getString("nonce_b64"),
-                                Base64.DEFAULT)
-                            if (nonce.size != 24) "[Encrypted]" else
-                                RustBridge.xchacha20Decrypt(cipher, key, nonce)
-                                    ?.toString(Charsets.UTF_8) ?: "[Encrypted]"
-                        }.getOrDefault("[Encrypted]")
-                    } finally { key?.fill(0) }
-                    val disposition = if (row.optString("local_disposition") ==
-                        "not_delivered") "Not delivered" else if (
-                        hasOutstandingAccountDelivery(db, groupId,
-                            row.getString("create_op_id"))) "Pending" else null
-                    messages.add(DisplayMessage(row.getString("msg_id"),
-                        row.getString("author"), row.getLong("timestamp_ms"), text,
-                        deleted, disposition))
+            val window = GroupHistoryWindow.read(
+                "$groupId:${marker.first}:${state.committedCount}", state.committedCount,
+                limit, index, { row: JSONObject -> row.getString("create_op_id") }
+            ) { recent, after ->
+                checkActive()
+                val page = DeviceGroupProtocolBridge.execute(JSONObject()
+                    .put("operation", "read_messages").put("state", state.context)
+                    .put("after", after ?: JSONObject.NULL).put("limit", GroupHistoryWindow.PAGE_SIZE)
+                    .put("include_local_dispositions", true).put("recent", recent),
+                    groupKey = state.groupKey)
+                val rows = page.getJSONArray("messages")
+                GroupHistoryWindow.Page(List(rows.length()) { rows.getJSONObject(it) },
+                    page.getBoolean("has_more"), if (page.isNull("next")) null else page.getString("next"))
             }
-            return DisplayState(summary, messages)
+            val waiting = window.rows.chunked(256).flatMapTo(HashSet()) {
+                pendingForDisplay(db, groupId, it)
+            }
+            for (row in window.rows) {
+                checkActive()
+                val epoch = row.optString("cipher_epoch")
+                val key = if (epoch.isNotEmpty() && epoch != "null")
+                    db.query(SimpleSQLiteQuery("SELECT secret FROM delegated_group_keys " +
+                        "WHERE group_id=? AND epoch=?", arrayOf(groupId, epoch)))
+                        .use { cursor -> if (cursor.moveToFirst()) cursor.getBlob(0)
+                            else null } else state.groupKey.copyOf()
+                val deleted = row.getBoolean("deleted")
+                val text = try {
+                    if (deleted) "Message deleted" else if (key == null) "[Encrypted]"
+                    else runCatching {
+                        val cipher = Base64.decode(row.getString("ciphertext_b64"),
+                            Base64.DEFAULT)
+                        val nonce = Base64.decode(row.getString("nonce_b64"),
+                            Base64.DEFAULT)
+                        if (nonce.size != 24) "[Encrypted]" else
+                            RustBridge.xchacha20Decrypt(cipher, key, nonce)
+                                ?.toString(Charsets.UTF_8) ?: "[Encrypted]"
+                    }.getOrDefault("[Encrypted]")
+                } finally { key?.fill(0) }
+                val disposition = if (row.optString("local_disposition") ==
+                    "not_delivered") "Not delivered" else if (
+                    row.getString("create_op_id") in waiting) "Pending" else null
+                messages.add(DisplayMessage(row.getString("msg_id"),
+                    row.getString("author"), row.getLong("timestamp_ms"), text,
+                    deleted, disposition))
+            }
+            val drafts = ArrayList<DelegatedGroupMessageOutbox.Pending>()
+            db.query(SimpleSQLiteQuery("SELECT id,text,created_at_ms FROM " +
+                "delegated_group_message_outbox WHERE group_id=? ORDER BY created_at_ms,id LIMIT 256",
+                arrayOf(groupId))).use { cursor ->
+                while (cursor.moveToNext()) drafts.add(DelegatedGroupMessageOutbox.Pending(
+                    cursor.getString(0), groupId, cursor.getString(1), cursor.getLong(2)))
+            }
+            // Signing replaces a draft and commits its create atomically. Never mix the
+            // pre-signing message page with a post-signing (empty) draft queue.
+            if (!db.query(SimpleSQLiteQuery("SELECT 1 FROM delegated_group_states " +
+                    "WHERE group_id=? AND state_hash=? AND op_count=?",
+                    arrayOf(groupId, marker.first, marker.second))).use { it.moveToFirst() })
+                throw SnapshotChanged()
+            return DisplayState(summary, messages, drafts, window.hasOlder, window.index)
         } finally { state.groupKey.fill(0) }
     }
 
-    /** Device-only storage receipts do not fulfill an account delivery obligation. */
-    private fun hasOutstandingAccountDelivery(db: SupportSQLiteDatabase,
-                                              groupId: String, opId: String): Boolean {
-        val targets = ArrayList<Pair<String, String>>()
-        db.query(SimpleSQLiteQuery("SELECT t.target_account,o.local_device FROM " +
-            "delegated_group_targets t JOIN delegated_group_origins o " +
-            "ON o.op_id=t.op_id WHERE t.op_id=?", arrayOf(opId))).use { cursor ->
-            while (cursor.moveToNext())
-                targets.add(Pair(cursor.getString(0), cursor.getString(1)))
+    // UI only. The delivery worker retains all outstanding device and account work.
+    // Scan each authenticated progress row once per page, never once per bubble.
+    private fun pendingForDisplay(db: SupportSQLiteDatabase, group: String,
+                                  page: List<JSONObject>): Set<String> {
+        val visible = page.map { it.getString("create_op_id") }
+        if (visible.isEmpty()) return emptySet()
+        val pending = HashSet<String>()
+        val seen = HashSet<String>()
+        val marks = visible.joinToString(",") { "?" }
+        val targets = LinkedHashMap<Pair<String,String>, MutableMap<String,String>>()
+        db.query(SimpleSQLiteQuery("SELECT o.op_id,a.operation_hash,o.local_device,t.target_account " +
+            "FROM delegated_group_origins o JOIN delegated_group_targets t ON o.op_id=t.op_id " +
+            "JOIN delegated_group_acceptance a ON a.op_id=o.op_id AND a.group_id=o.group_id " +
+            "WHERE o.group_id=? AND t.mode='live' AND o.op_id IN ($marks)",
+            (listOf(group) + visible).toTypedArray())).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(0)
+                val hash = cursor.getString(1)
+                pending.add(id)
+                targets.getOrPut(cursor.getString(2) to cursor.getString(3)) { HashMap() }[hash] = id
+            }
         }
-        if (targets.isEmpty()) return false
-        val hash = db.query(SimpleSQLiteQuery("SELECT operation_hash FROM " +
-            "delegated_group_acceptance WHERE op_id=? AND group_id=?",
-            arrayOf(opId, groupId))).use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else null
-        } ?: throw IllegalStateException("Outgoing group operation lacks acceptance")
-        for ((account, device) in targets) {
-            val acknowledged = db.query(SimpleSQLiteQuery("SELECT acknowledged FROM " +
-                "delegated_group_account_progress WHERE group_id=? AND " +
-                "local_device=? AND target_account=?",
-                arrayOf(groupId, device, account))).use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
-            } ?: return true
-            val hashes = JSONArray(acknowledged)
-            if ((0 until hashes.length()).none { hashes.getString(it) == hash }) return true
+        for ((key, candidates) in targets) {
+            val (device, target) = key
+            seen.clear()
+            db.query(SimpleSQLiteQuery(
+                "SELECT acknowledged FROM delegated_group_delivery_progress " +
+                "WHERE group_id=? AND local_device=? AND target_account=? UNION ALL " +
+                "SELECT acknowledged FROM delegated_group_account_progress " +
+                "WHERE group_id=? AND local_device=? AND target_account=?",
+                arrayOf(group,device,target,group,device,target))).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val hashes = JSONArray(cursor.getString(0))
+                    for (index in 0 until hashes.length()) {
+                        val hash = hashes.getString(index)
+                        if (hash in candidates) seen.add(hash)
+                    }
+                }
+            }
+            for ((hash, id) in candidates) {
+                if (!GroupReceiptRules.waiting(hash, seen)) pending.remove(id)
+            }
+            if (pending.isEmpty()) break
         }
-        return false
+        return pending
+    }
+
+    private fun mergeVerifiedInputs(state: JSONObject, incoming: List<ByteArray>) {
+        val old = state.getJSONArray("ratifications")
+        val stored = (0 until old.length()).map { Base64.decode(old.getString(it), Base64.DEFAULT) }
+        val merged = JSONArray()
+        GroupReceiptRules.mergeProofs(stored, incoming).forEach { merged.put(b64(it)) }
+        state.put("ratifications", merged)
     }
 
     /** Preview and publish a live C2 delta inside the caller's receipt transaction. */
@@ -539,8 +594,7 @@ internal class DelegatedGroupStateStore(private val database: SecureLegionDataba
                 require(oldMarker.first == old.getString("state_hash") &&
                     oldMarker.second == old.getInt("op_count"))
             }
-            val proofs = state.context.getJSONArray("ratifications")
-            for (proof in ratifications) proofs.put(b64(proof))
+            mergeVerifiedInputs(state.context, ratifications)
             val request = JSONObject().put("operation",
                 if (foreignSource != null) "preview_reinvite" else
                     if (historical) "preview_history" else "preview_live")
@@ -718,8 +772,7 @@ internal class DelegatedGroupStateStore(private val database: SecureLegionDataba
                 groupKey = state.groupKey)
             require(marker.first == current.getString("state_hash") &&
                 marker.second == current.getInt("op_count"))
-            val ratifications = state.context.getJSONArray("ratifications")
-            proofs.forEach { ratifications.put(b64(it)) }
+            mergeVerifiedInputs(state.context, proofs)
             val accepted = DeviceGroupProtocolBridge.execute(JSONObject()
                 .put("operation", "read_state").put("state", state.context),
                 groupKey = state.groupKey)

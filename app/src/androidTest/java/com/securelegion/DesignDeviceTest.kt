@@ -70,6 +70,93 @@ class DesignDeviceTest {
         onActivity { assertTrue(name,it.window.decorView.isShown) }
     }
 
+    @Test fun offlineGroupHistoryAndScroll() {
+        val reopen = InstrumentationRegistry.getArguments().getString("reopenFixture") == "true"
+        val keys = if (reopen) {
+            assumeTrue(InstrumentationRegistry.getArguments().getString("disposableEmulator") == "true")
+            assumeTrue(app.packageName.endsWith(".pqtest") && android.os.Build.MODEL.contains("sdk_gphone"))
+            KeyManager.getInstance(app).also {
+                check(it.getUsername() == "LocalFixture" && !it.hasUserDefinedPassword())
+                check(it.unlockSeed(checkNotNull(it.getSystemPassword())))
+                SessionManager.setUnlocked(app)
+            }
+        } else freshAccount()
+        val account = keys.getSigningPublicKey()
+        val db = SecureLegionDatabase.getInstance(app, keys.getDatabasePassphrase())
+        val groups = com.securelegion.database.DelegatedGroupStateStore(db)
+        val outbox = com.securelegion.database.DelegatedGroupMessageOutbox(db)
+        val expected = (1..120).map { "fixture-$it · Pending" }
+        val group = if (reopen) {
+            db.openHelper.readableDatabase.query("SELECT group_id FROM delegated_group_states").use {
+                check(it.count == 1 && it.moveToFirst())
+                it.getString(0)
+            }
+        } else LocalDeviceIdentity.loadOrCreate(app).use { device ->
+            com.securelegion.sync.DeviceRosterAuthority(com.securelegion.database.DeviceRosterStore(db))
+                .ensurePrimaryRoster(keys, device, "Offline fixture")
+            val id = groups.createGroup("Offline", account, device)
+            for (body in expected) {
+                val draft = outbox.enqueue(id, account, device.deviceId, body)
+                if (body == expected.first()) assertEquals(body, groups.display(id, account).drafts.single().text)
+                outbox.convert(draft.id, account, device)
+            }
+            id
+        }
+        val recent = groups.display(group, account)
+        assertEquals(100, recent.messages.size)
+        assertTrue(recent.hasOlder)
+        assertTrue(recent.drafts.isEmpty())
+        val full = groups.display(group, account, limit = 200)
+        assertFalse(full.hasOlder)
+        assertEquals(120, full.messages.map { it.id }.distinct().size)
+        assertEquals(expected.toSet(), full.messages.map { it.text }.toSet())
+        val launch = Intent(app, GroupChatActivity::class.java)
+            .putExtra(GroupChatActivity.EXTRA_GROUP_ID, group).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<GroupChatActivity>(launch).use { scenario ->
+            fun awaitRows(count: Int) {
+                val deadline = SystemClock.elapsedRealtime() + 30000
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    var ready = false
+                    scenario.onActivity {
+                        val list = it.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.messagesRecyclerView)
+                        ready = list.adapter?.itemCount == count && list.childCount > 0 &&
+                            !list.hasPendingAdapterUpdates() && !list.isLayoutRequested && !list.isAnimating
+                    }
+                    if (ready) return
+                    SystemClock.sleep(100)
+                }
+                fail("Expected $count group rows")
+            }
+            awaitRows(100)
+            var anchorId = ""
+            var anchorTop = 0
+            scenario.onActivity {
+                val list = it.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.messagesRecyclerView)
+                list.scrollBy(0, -100000)
+                val layout = list.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+                val first = layout.findFirstVisibleItemPosition()
+                val adapter = list.adapter as com.securelegion.ui.adapters.GroupMessageAdapter
+                anchorId = adapter.currentList[first].messageId
+                anchorTop = layout.getDecoratedTop(checkNotNull(layout.findViewByPosition(first)))
+            }
+            awaitRows(120)
+            instrumentation.waitForIdleSync()
+            scenario.onActivity {
+                val list = it.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.messagesRecyclerView)
+                val adapter = list.adapter as com.securelegion.ui.adapters.GroupMessageAdapter
+                assertEquals(expected.toSet(), adapter.currentList.map { row -> row.text }.toSet())
+                assertTrue(adapter.currentList.all { row -> row.isSentByMe && !row.awaitingReceipt })
+                val layout = list.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+                val position = adapter.currentList.indexOfFirst { row -> row.messageId == anchorId }
+                val visible = layout.findViewByPosition(position)
+                assertNotNull("Anchor at $position lost, first visible ${layout.findFirstVisibleItemPosition()}", visible)
+                assertEquals("History scrolled on prepend", anchorTop, layout.getDecoratedTop(visible!!))
+                list.scrollBy(0, -100000)
+                assertEquals(0, layout.findFirstVisibleItemPosition())
+            }
+        }
+    }
+
     @Test fun premiumOpensOnlySecureVault() {
         freshAccount()
         ActivityScenario.launch(PremiumActivity::class.java).use { screen ->

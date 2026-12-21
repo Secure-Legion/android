@@ -249,6 +249,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
             var nextSourceCheckMs = 0L
             var lastSourceSequence = sourceSequence(database)
             val chatJob = CoroutineScope(kotlin.coroutines.coroutineContext).launch(Dispatchers.IO) { chat.run() }
+            val groupWriters = GroupPacketWriters(CoroutineScope(kotlin.coroutines.coroutineContext))
             try {
                 if (primary) runCatching { settingsPublisher.capturePrimary(context, keyManager) }
                     .onFailure { Log.w(TAG, "Account setting capture deferred: ${it.message}") }
@@ -461,7 +462,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
                             }
                         }
                         nextSendMs = now + 10_000L
-                        pumpGroup(account, identity, roster, delegatedMessages,
+                        pumpGroup(groupWriters, account, identity, roster, delegatedMessages,
                             delegatedDelivery, database, now)
                         if (primary) runCatching {
                             settingsPublisher.capturePrimary(context, keyManager, now)
@@ -592,7 +593,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
                     delay(250)
                 }
             } finally {
-                withContext(NonCancellable) { chatJob.cancelAndJoin() }
+                withContext(NonCancellable) { groupWriters.stop(); chatJob.cancelAndJoin() }
                 withContext(NonCancellable) { controlJob.cancelAndJoin() }
                 withContext(NonCancellable) { contactJob.cancelAndJoin() }
                 syncHost.close()
@@ -610,6 +611,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
         val messages = DelegatedGroupMessageOutbox(database)
         openListener(roster, account, identity)
         val chatJob = CoroutineScope(kotlin.coroutines.coroutineContext).launch(Dispatchers.IO) { chat.run() }
+        val groupWriters = GroupPacketWriters(CoroutineScope(kotlin.coroutines.coroutineContext))
         try {
             var nextSendMs = 0L
             var lastSequence = sourceSequence(database)
@@ -632,14 +634,14 @@ internal class DeviceRosterRuntime(private val context: Context) {
                 lastSequence = sequence
                 if ((now >= nextSendMs || changed) && (directArti ||
                         TorService.getTransportGate()?.isOpenNow() == true)) {
-                    pumpGroup(account, identity, roster, messages, delivery,
+                    pumpGroup(groupWriters, account, identity, roster, messages, delivery,
                         database, now)
                     nextSendMs = now + 10_000L
                 }
                 delay(250)
             }
         } finally {
-            withContext(NonCancellable) { chatJob.cancelAndJoin() }
+            withContext(NonCancellable) { groupWriters.stop(); chatJob.cancelAndJoin() }
         }
     }
 
@@ -701,7 +703,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
         }
     }
 
-    private fun pumpGroup(account: ByteArray, identity: LocalDeviceIdentity,
+    private fun pumpGroup(writers: GroupPacketWriters, account: ByteArray, identity: LocalDeviceIdentity,
                           roster: DeviceRosterStore,
                           messages: DelegatedGroupMessageOutbox,
                           delivery: DelegatedGroupDeliveryStore,
@@ -723,9 +725,15 @@ internal class DeviceRosterRuntime(private val context: Context) {
             }
         }
         for (intent in messages.due(account, identity.deviceId, nowMs).take(4))
-            try { messages.convert(intent.id, account, identity, nowMs) }
+            try {
+                messages.convert(intent.id, account, identity, nowMs)
+                context.sendBroadcast(Intent("com.securelegion.NEW_GROUP_MESSAGE").apply {
+                    setPackage(context.packageName)
+                    putExtra("GROUP_ID", intent.groupId)
+                })
+            }
             catch (error: Exception) {
-                Log.w(TAG, "Group intent deferred: ${error.message}")
+                Log.w(TAG, "Group intent deferred")
             }
         try { delivery.prepare(account, identity, nowMs) }
         catch (error: Exception) {
@@ -737,16 +745,33 @@ internal class DeviceRosterRuntime(private val context: Context) {
                 emptyList()
             }
         for (pending in due) {
-            if (!SessionManager.isUnlocked(context) ||
-                !roster.isLocalAuthorized(account, identity.deviceId, 0x04)) break
-            var sent = true
-            for (wire in pending.wires) {
-                if (!RustBridge.sendDeviceOnionFrame(pending.onion, wire)) {
-                    sent = false
-                    break
+            val destination = android.util.Base64.encodeToString(pending.account,
+                android.util.Base64.NO_WRAP) + "/" + pending.deviceId
+            writers.offer(destination) {
+                try {
+                    var sent = true
+                    for ((index, wire) in pending.wires.withIndex()) {
+                        if (!isActive || !SessionManager.isUnlocked(context) || !networkReady() ||
+                            !directArti && TorService.getTransportGate()?.isOpenNow() != true ||
+                            !roster.isLocalAuthorized(account, identity.deviceId, 0x04) ||
+                            !delivery.stillDue(pending, identity.deviceId, index)) return@offer
+                        if (!RustBridge.sendDeviceOnionFrame(pending.onion, wire)) {
+                            sent = false
+                            break
+                        }
+                    }
+                    // Schedule from completion, not the time before a 35-second socket attempt.
+                    if (isActive && SessionManager.isUnlocked(context))
+                        delivery.defer(pending.id, System.currentTimeMillis() + if (sent) 0L else 10_000L)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Never settle or delete a packet on a socket result.
+                    if (isActive && SessionManager.isUnlocked(context))
+                        runCatching { delivery.defer(pending.id, System.currentTimeMillis() + 10_000L) }
+                    Log.w(TAG, "Group device retry deferred")
                 }
             }
-            delivery.defer(pending.id, if (sent) nowMs else nowMs + 10_000L)
         }
         if (nowMs >= nextProofScanMs) {
             nextProofScanMs = nowMs + 10_000L

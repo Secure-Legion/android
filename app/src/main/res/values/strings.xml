@@ -1,4 +1,5 @@
 <resources>
+    <string name="group_member_unknown">Group member</string>
     <string name="app_name">Secure Chat</string>
     <string name="friend_invite_qr_caption">Add me on Secure!\nScan or import this QR code.</string>
 

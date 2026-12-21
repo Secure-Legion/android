@@ -41,7 +41,7 @@ internal class DelegatedGroupDeliveryStore(private val database: SecureLegionDat
                 "(o.created_at_ms=? AND o.op_id>?) OR " +
                 "(o.created_at_ms=? AND o.op_id=? AND t.target_account>?)) " +
                 "ORDER BY o.created_at_ms,o.op_id,t.target_account LIMIT 128",
-                arrayOf(identity.deviceId, start?.first, start?.first,
+                arrayOf<Any?>(identity.deviceId, start?.first, start?.first,
                     start?.first, start?.second, start?.first, start?.second,
                     start?.third)))
                 .use { cursor -> while (cursor.moveToNext())
@@ -56,7 +56,8 @@ internal class DelegatedGroupDeliveryStore(private val database: SecureLegionDat
                 val targetAccount = Base64.decode(target[2], Base64.DEFAULT)
                 if (targetAccount.size != 32 || targetAccount.contentEquals(account)) continue
                 val rosterBytes = signedRoster(db, targetAccount) ?: continue
-                val verified = verifyRoster(rosterBytes, targetAccount, nowMs)
+                val verified = try { verifyRoster(rosterBytes, targetAccount, nowMs) }
+                    catch (_: Exception) { continue } // Keep this target due without rolling back other peers.
                 val entries = verified.getJSONArray("entries")
                 for (index in 0 until entries.length()) {
                     if (made >= 8) break
@@ -107,6 +108,15 @@ internal class DelegatedGroupDeliveryStore(private val database: SecureLegionDat
                             require(packed.isNotEmpty())
                             val hashes = selected.getJSONArray("operation_hashes")
                             validateSelectedHashes(packed, hashes)
+                            // A later origin can select the same missing history prefix.
+                            // Keep the origin and select again after its peer makes progress.
+                            if (target[3] == "live" && !selected.getBoolean("complete") &&
+                                db.query(SimpleSQLiteQuery(
+                                    "SELECT 1 FROM delegated_group_delivery_batches WHERE group_id=? " +
+                                    "AND local_device=? AND target_account=? AND target_device=? " +
+                                    "AND final_batch=0 AND operation_hashes=? LIMIT 1",
+                                    arrayOf(target[1], identity.deviceId, target[2], deviceId,
+                                        hashes.toString()))).use { it.moveToFirst() }) continue
                             val observations = if (invitation)
                                 collectRosterAccounts(db,
                                     selected.getJSONArray("roster_accounts"), account)
@@ -220,49 +230,93 @@ internal class DelegatedGroupDeliveryStore(private val database: SecureLegionDat
         require(rosters.isLocalAuthorized(account, identity.deviceId, 0x04, nowMs))
         val db = database.openHelper.readableDatabase
         val rows = ArrayList<Array<String>>()
-        db.query(SimpleSQLiteQuery("SELECT id,target_account,target_device FROM " +
-            "delegated_group_delivery_batches WHERE local_device=? AND " +
-            "next_try_at_ms<=? ORDER BY created_at_ms,id LIMIT 8",
-            arrayOf(identity.deviceId, nowMs))).use { cursor ->
+        // Earliest due batch per installation. A single offline peer must
+        // not occupy the entire page. Works without SQLite window functions.
+        db.query(SimpleSQLiteQuery("SELECT b.id,b.target_account,b.target_device FROM " +
+            "delegated_group_delivery_batches b WHERE b.local_device=? AND " +
+            "b.next_try_at_ms<=? AND b.id=(SELECT c.id FROM delegated_group_delivery_batches c " +
+            "WHERE c.local_device=b.local_device AND c.target_account=b.target_account " +
+            "AND c.target_device=b.target_device ORDER BY c.next_try_at_ms,c.created_at_ms,c.id LIMIT 1) " +
+            "ORDER BY b.next_try_at_ms,b.created_at_ms,b.id LIMIT 8",
+            arrayOf<Any?>(identity.deviceId, nowMs))).use { cursor ->
             while (cursor.moveToNext()) rows.add(arrayOf(cursor.getString(0),
                 cursor.getString(1), cursor.getString(2)))
         }
         return rows.mapNotNull { row ->
-            val target = Base64.decode(row[1], Base64.DEFAULT)
-            val verified = signedRoster(db, target)?.let { verifyRoster(it, target, nowMs) }
-                ?: return@mapNotNull null
-            val entries = verified.getJSONArray("entries")
-            var onion: String? = null
-            for (index in 0 until entries.length()) {
-                val certificate = entries.getJSONObject(index).getJSONObject("certificate")
-                if (certificate.getString("device_id") == row[2] &&
-                    certificate.getInt("capabilities") and 0x04 != 0 &&
-                    nowMs in certificate.getLong("issued_at_ms") until
-                        certificate.getLong("expires_at_ms"))
-                    onion = certificate.getString("onion") + ".onion"
+            val packet = try { packetForDevice(db, row, account, identity, nowMs) }
+                catch (_: Exception) { null }
+            if (packet == null) {
+                // Rotate stale endpoints out of the limited due page without settling them.
+                database.openHelper.writableDatabase.execSQL(
+                    "UPDATE delegated_group_delivery_batches SET next_try_at_ms=? " +
+                        "WHERE id=? AND local_device=? AND next_try_at_ms<=?",
+                    arrayOf<Any?>(nowMs + 30_000L, row[0], identity.deviceId, nowMs))
             }
-            if (onion == null) return@mapNotNull null
-            val wires = ArrayList<ByteArray>()
-            db.query(SimpleSQLiteQuery("SELECT wire FROM " +
-                "delegated_group_delivery_chunks WHERE batch_id=? " +
-                "ORDER BY chunk_index", arrayOf(row[0]))).use { cursor ->
-                while (cursor.moveToNext()) wires.add(cursor.getBlob(0))
-            }
-            if (wires.isEmpty() || wires.any { wire ->
-                    val frame = DeviceGroupFrame.parse(wire)
-                    !frame.senderAccount.contentEquals(account) ||
-                        frame.senderDeviceId != identity.deviceId ||
-                        !frame.recipientAccount.contentEquals(target) ||
-                        frame.recipientDeviceId != row[2] ||
-                        !frame.verify(identity.signingPublicKey, 0x04, nowMs)
-                }) null else Due(row[0], target, row[2], onion!!, wires)
+            packet
         }
+    }
+
+    private fun packetForDevice(db: SupportSQLiteDatabase, row: Array<String>, account: ByteArray,
+                                identity: LocalDeviceIdentity, nowMs: Long): Due? {
+        val target = Base64.decode(row[1], Base64.DEFAULT)
+        val verified = signedRoster(db, target)?.let { verifyRoster(it, target, nowMs) }
+            ?: return null
+        val entries = verified.getJSONArray("entries")
+        var onion: String? = null
+        for (index in 0 until entries.length()) {
+            val certificate = entries.getJSONObject(index).getJSONObject("certificate")
+            if (certificate.getString("device_id") == row[2] &&
+                certificate.getInt("capabilities") and 0x04 != 0 &&
+                nowMs in certificate.getLong("issued_at_ms") until
+                    certificate.getLong("expires_at_ms"))
+                onion = certificate.getString("onion") + ".onion"
+        }
+        if (onion == null) return null
+        val wires = ArrayList<ByteArray>()
+        db.query(SimpleSQLiteQuery("SELECT wire FROM " +
+            "delegated_group_delivery_chunks WHERE batch_id=? " +
+            "ORDER BY chunk_index", arrayOf(row[0]))).use { cursor ->
+            while (cursor.moveToNext()) wires.add(cursor.getBlob(0))
+        }
+        return if (wires.isEmpty() || wires.withIndex().any { (index, wire) ->
+                val frame = DeviceGroupFrame.parse(wire)
+                frame.chunkIndex != index || frame.chunkCount != wires.size ||
+                    !frame.senderAccount.contentEquals(account) ||
+                    frame.senderDeviceId != identity.deviceId ||
+                    !frame.recipientAccount.contentEquals(target) ||
+                    frame.recipientDeviceId != row[2] ||
+                    !frame.verify(identity.signingPublicKey, 0x04, nowMs)
+            }) null else Due(row[0], target, row[2], onion, wires)
+    }
+
+    /** Recheck the exact frozen frame, current certificate and endpoint on the worker. */
+    fun stillDue(pending: Due, localDevice: String, chunk: Int,
+                 nowMs: Long = System.currentTimeMillis()): Boolean {
+        val db = database.openHelper.readableDatabase
+        val roster = signedRoster(db, pending.account) ?: return false
+        val entries = verifyRoster(roster, pending.account, nowMs).getJSONArray("entries")
+        val active = (0 until entries.length()).any { index ->
+            val cert = entries.getJSONObject(index).getJSONObject("certificate")
+            cert.getString("device_id") == pending.deviceId &&
+                cert.getString("onion") + ".onion" == pending.onion &&
+                cert.getInt("capabilities") and 0x04 != 0 &&
+                nowMs in cert.getLong("issued_at_ms") until cert.getLong("expires_at_ms")
+        }
+        if (!active) return false
+        return db.query(SimpleSQLiteQuery(
+            "SELECT 1 FROM delegated_group_delivery_batches b " +
+            "JOIN delegated_group_delivery_chunks c ON c.batch_id=b.id " +
+            "JOIN delegated_group_targets t ON t.op_id=b.op_id AND t.target_account=b.target_account " +
+            "WHERE b.id=? AND b.local_device=? AND b.target_account=? AND b.target_device=? " +
+            "AND b.next_try_at_ms<=? AND c.chunk_index=? AND c.wire=?",
+            arrayOf(pending.id, localDevice, b64(pending.account), pending.deviceId,
+                nowMs, chunk, pending.wires[chunk]))).use { it.moveToFirst() }
     }
 
     fun defer(id: String, nowMs: Long = System.currentTimeMillis()) {
         val db = database.openHelper.writableDatabase
         db.execSQL("UPDATE delegated_group_delivery_batches SET attempts=attempts+1," +
-            "next_try_at_ms=? WHERE id=?", arrayOf(nowMs + 10_000, id))
+            "next_try_at_ms=? WHERE id=?", arrayOf<Any?>(nowMs + 10_000, id))
     }
 
     fun acknowledge(wire: ByteArray, account: ByteArray,
@@ -277,38 +331,52 @@ internal class DelegatedGroupDeliveryStore(private val database: SecureLegionDat
             trust.authorizeInTransaction(db, ack, account, identity.deviceId, nowMs)
             val candidates = ArrayList<Array<Any>>()
             db.query(SimpleSQLiteQuery("SELECT id,op_id,group_id," +
-                "target_account,target_device,first_wire,operation_hashes,final_batch " +
+                "target_account,target_device,first_wire,operation_hashes,final_batch,plan_signature " +
                 "FROM delegated_group_delivery_batches WHERE local_device=? AND " +
                 "target_account=? AND target_device=?", arrayOf(identity.deviceId,
                     b64(ack.senderAccount), ack.senderDeviceId))).use { cursor ->
                 while (cursor.moveToNext()) candidates.add(arrayOf(cursor.getString(0),
                     cursor.getString(1), cursor.getString(2), cursor.getString(3),
                     cursor.getString(4), cursor.getBlob(5), cursor.getString(6),
-                    cursor.getInt(7)))
+                    cursor.getInt(7), cursor.getBlob(8)))
             }
             val candidate = candidates.firstOrNull {
                 ack.acknowledges(DeviceGroupFrame.parse(it[5] as ByteArray))
             } ?: return false
-            val hashes = JSONArray(candidate[6] as String)
+            val coverage = candidate[6] as String
+            val batchId = candidate[0] as String
+            val expectedId = hex(DeviceGroupFrame.hash(
+                "${candidate[1]}${candidate[3]}${candidate[4]}".toByteArray() + ack.bundleId))
+            require(batchId == expectedId && candidate[2] == hex(ack.groupId) &&
+                RustBridge.verifySignature(DeviceGroupFrame.hash(batchId.toByteArray() +
+                    ack.bundleHash + coverage.toByteArray()), candidate[8] as ByteArray,
+                    identity.signingPublicKey)) { "Invalid group delivery plan" }
+            fun hashes(json: String): Set<String> {
+                val values = JSONArray(json)
+                return (0 until values.length()).mapTo(HashSet()) { values.getString(it) }
+            }
             val progress = db.query(SimpleSQLiteQuery("SELECT acknowledged FROM " +
                 "delegated_group_delivery_progress WHERE group_id=? AND local_device=? " +
                 "AND target_account=? AND target_device=?", arrayOf(candidate[2],
                     identity.deviceId, candidate[3], candidate[4])))
-                .use { if (it.moveToFirst()) JSONArray(it.getString(0)) else JSONArray() }
-            val known = HashSet<String>()
-            for (index in 0 until progress.length()) known.add(progress.getString(index))
-            for (index in 0 until hashes.length()) known.add(hashes.getString(index))
-            val ordered = JSONArray()
-            known.sorted().forEach(ordered::put)
+                .use { if (it.moveToFirst()) hashes(it.getString(0)) else emptySet() }
+            val priorAccount = if (ack.kind == DeviceGroupFrame.Kind.ACCOUNT_STORAGE_ACK)
+                db.query(SimpleSQLiteQuery("SELECT acknowledged FROM delegated_group_account_progress " +
+                    "WHERE group_id=? AND local_device=? AND target_account=?",
+                    arrayOf(candidate[2], identity.deviceId, candidate[3]))).use {
+                    if (it.moveToFirst()) hashes(it.getString(0)) else emptySet()
+                }
+            else null
+            val updated = GroupReceiptRules.advance(progress, priorAccount, hashes(coverage))
             db.execSQL("INSERT OR REPLACE INTO delegated_group_delivery_progress " +
                 "(group_id,local_device,target_account,target_device,acknowledged," +
                 "updated_at_ms) VALUES (?,?,?,?,?,?)", arrayOf(candidate[2],
-                    identity.deviceId, candidate[3], candidate[4], ordered.toString(), nowMs))
-            if (ack.kind == DeviceGroupFrame.Kind.ACCOUNT_STORAGE_ACK)
+                    identity.deviceId, candidate[3], candidate[4], JSONArray(updated.device.sorted()).toString(), nowMs))
+            if (updated.account != null)
                 db.execSQL("INSERT OR REPLACE INTO delegated_group_account_progress " +
                     "(group_id,local_device,target_account,acknowledged,updated_at_ms) " +
                     "VALUES (?,?,?,?,?)", arrayOf(candidate[2], identity.deviceId,
-                        candidate[3], ordered.toString(), nowMs))
+                        candidate[3], JSONArray(updated.account.sorted()).toString(), nowMs))
             if (candidate[7] == 1) db.execSQL("INSERT OR IGNORE INTO " +
                 "delegated_group_delivery_completed " +
                 "(op_id,target_account,target_device) VALUES (?,?,?)",

@@ -16,8 +16,8 @@ internal class DelegatedGroupMessageOutbox(private val database: SecureLegionDat
 
     fun enqueue(groupId: String, account: ByteArray, localDeviceId: String,
                 text: String, nowMs: Long = System.currentTimeMillis()): Pending {
-        val normalized = text.trim()
-        val utf8 = normalized.toByteArray(Charsets.UTF_8)
+        require(text.isNotBlank())
+        val utf8 = text.toByteArray(Charsets.UTF_8)
         require(groupId.matches(Regex("[0-9a-f]{64}")) && account.size == 32 &&
             localDeviceId.matches(Regex("[A-Za-z0-9_-]{43}")) &&
             utf8.size in 1..MAX_TEXT_BYTES && nowMs > 0)
@@ -61,11 +61,11 @@ internal class DelegatedGroupMessageOutbox(private val database: SecureLegionDat
             val pending = Pending("pending_" + ByteArray(32).also {
                 SecureRandom().nextBytes(it)
             }.joinToString("") { "%02x".format(it.toInt() and 0xff) }, groupId,
-                normalized, nowMs)
+                text, nowMs)
             db.execSQL("INSERT INTO delegated_group_message_outbox " +
                 "(id,group_id,local_device,text,created_at_ms,next_try_at_ms) " +
                 "VALUES (?,?,?,?,?,0)", arrayOf(pending.id, groupId, localDeviceId,
-                    normalized, nowMs))
+                    text, nowMs))
             db.setTransactionSuccessful()
             return pending
         } catch (error: Exception) {
