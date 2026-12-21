@@ -31,6 +31,7 @@
                     android:layout_marginStart="6dp" android:text="Connecting" android:textSize="12sp" android:textColor="#FFFFFF" android:fontFamily="@font/poppins_medium"/>
             </LinearLayout>
             <ImageButton android:id="@+id/homeSettings" android:layout_width="48dp" android:layout_height="48dp"
+                android:layout_marginStart="6dp"
                 android:padding="13dp" android:scaleType="fitCenter" android:src="@drawable/ic_settings_cog"
                 android:contentDescription="Settings" app:tint="#FFFFFF" android:background="?attr/selectableItemBackgroundBorderless"  />
             <ImageButton android:id="@+id/peopleMode" android:layout_width="48dp" android:layout_height="48dp"
