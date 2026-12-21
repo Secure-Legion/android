@@ -342,7 +342,7 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
     private var historyIndex: GroupHistoryWindow.Index? = null
     private var hasOlder = false
     private var loadingOlder = false
-    private var readJob: kotlinx.coroutines.Job? = null
+    private val pageRefresh = com.securelegion.services.GroupPageRefresh()
 
     private fun showDeliveryCounts() {
         val id = groupId ?: return
@@ -389,13 +389,13 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
 
     private fun loadMessages() {
         val currentGroupId = groupId ?: return
+        if (!pageRefresh.begin()) return
         val revision = ++loadRevision
         val fallback = getString(R.string.group_member_unknown)
         val limit = historyLimit
         val indexHint = historyIndex
 
-        readJob?.cancel()
-        readJob = lifecycleScope.launch {
+        lifecycleScope.launch {
             try {
                 data class LoadResult(
                     val messages: List<GroupChatMessage>,
@@ -644,7 +644,8 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
 
                 withContext(Dispatchers.Main) {
                     // A slow pre-receipt page must not restore stale Pending labels.
-                    if (revision != loadRevision || currentGroupId != groupId) return@withContext
+                    if (revision != loadRevision || currentGroupId != groupId ||
+                        limit != historyLimit) return@withContext
                     result.resolvedName?.let {
                         groupName = it
                         groupNameTitle.text = it
@@ -696,6 +697,18 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                 Log.e(TAG, "Failed to load group messages")
                 withContext(Dispatchers.Main) {
                     ThemedToast.show(this@GroupChatActivity, "Failed to load messages")
+                }
+            } finally {
+                if (pageRefresh.finished() && !isFinishing && !isDestroyed &&
+                    lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                    messagesRecyclerView.post {
+                        // A newer read already covers this burst if it started before the post ran.
+                        if (revision == loadRevision && groupId == currentGroupId &&
+                            !isFinishing && !isDestroyed &&
+                            lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                            loadMessages()
+                        }
+                    }
                 }
             }
         }

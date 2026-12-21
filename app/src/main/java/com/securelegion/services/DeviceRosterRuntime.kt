@@ -251,6 +251,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
             var lastSourceSequence = sourceSequence(database)
             val chatJob = CoroutineScope(kotlin.coroutines.coroutineContext).launch(Dispatchers.IO) { chat.run() }
             val groupWriters = GroupPacketWriters(CoroutineScope(kotlin.coroutines.coroutineContext))
+            val cadence = GroupPollCadence()
             try {
                 if (primary) runCatching { settingsPublisher.capturePrimary(context, keyManager) }
                     .onFailure { Log.w(TAG, "Account setting capture deferred: ${it.message}") }
@@ -263,6 +264,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
                     SessionManager.isUnlocked(context) &&
                     networkReady() &&
                     roster.isLocalAuthorized(account, identity.deviceId, 0x02)) {
+                    var handledGroup = false
                     val frame = RustBridge.pollDeviceOnionFrame()
                     if (frame != null && frame.isNotEmpty()) {
                         try {
@@ -285,9 +287,11 @@ internal class DeviceRosterRuntime(private val context: Context) {
                                     }
                                 }
                                 0xA5 -> exchange.acceptAcknowledgment(frame, account)
-                                DeviceGroupFrame.TYPE -> handleGroupFrame(groupWriters, frame, account,
-                                    identity, roster, delegatedReceiver, delegatedDelivery,
-                                    database)
+                                DeviceGroupFrame.TYPE -> {
+                                    handleGroupFrame(groupWriters, frame, account, identity,
+                                        roster, delegatedReceiver, delegatedDelivery, database, cadence)
+                                    handledGroup = true
+                                }
                                 0xB6, 0xB7 -> {
                                     val peerId = DeviceSyncWireRoute.peerId(frame,
                                         identity.deviceId, account)
@@ -463,6 +467,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
                             }
                         }
                         nextSendMs = now + 10_000L
+                        cadence.pumped(SystemClock.elapsedRealtime())
                         pumpGroup(groupWriters, account, identity, roster, delegatedMessages,
                             delegatedDelivery, database, now)
                         if (primary) runCatching {
@@ -591,7 +596,18 @@ internal class DeviceRosterRuntime(private val context: Context) {
                             }
                         }
                     }
-                    delay(250)
+                    // A committed receipt can free a per-device batch slot.
+                    // Wake group work alone, without advancing unrelated sync timers.
+                    if (cadence.due(SystemClock.elapsedRealtime()) &&
+                        SessionManager.isUnlocked(context) && networkReady() &&
+                        (directArti || TorService.getTransportGate()?.isOpenNow() == true) &&
+                        roster.isLocalAuthorized(account, identity.deviceId, 4)) {
+                        cadence.pumped(SystemClock.elapsedRealtime())
+                        pumpGroup(groupWriters, account, identity, roster, delegatedMessages,
+                            delegatedDelivery, database, System.currentTimeMillis())
+                    }
+                    val pause = cadence.pauseMillis(handledGroup)
+                    if (pause == 0L) kotlinx.coroutines.yield() else delay(pause)
                 }
             } finally {
                 withContext(NonCancellable) { groupWriters.stop(); chatJob.cancelAndJoin() }
@@ -613,6 +629,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
         openListener(roster, account, identity)
         val chatJob = CoroutineScope(kotlin.coroutines.coroutineContext).launch(Dispatchers.IO) { chat.run() }
         val groupWriters = GroupPacketWriters(CoroutineScope(kotlin.coroutines.coroutineContext))
+        val cadence = GroupPollCadence()
         try {
             var nextSendMs = 0L
             var lastSequence = sourceSequence(database)
@@ -621,11 +638,15 @@ internal class DeviceRosterRuntime(private val context: Context) {
                 !roster.isLocalAuthorized(account, identity.deviceId, 2) &&
                 (roster.isLocalAuthorized(account, identity.deviceId, 4) || roster.isLocalAuthorized(account, identity.deviceId, 1))) {
                 if (!roster.isLocalAuthorized(account, identity.deviceId, 4)) { delay(250); continue }
+                var handledGroup = false
                 val frame = RustBridge.pollDeviceOnionFrame()
                 if (frame != null && frame.isNotEmpty() &&
                     frame[0].toInt() and 255 == DeviceGroupFrame.TYPE)
-                    try { handleGroupFrame(groupWriters, frame, account, identity, roster,
-                        receiver, delivery, database) }
+                    try {
+                        handleGroupFrame(groupWriters, frame, account, identity, roster,
+                            receiver, delivery, database, cadence)
+                        handledGroup = true
+                    }
                     catch (error: Exception) {
                         Log.w(TAG, "Group frame rejected: ${error.message}")
                     }
@@ -633,13 +654,18 @@ internal class DeviceRosterRuntime(private val context: Context) {
                 val sequence = sourceSequence(database)
                 val changed = sequence != lastSequence
                 lastSequence = sequence
-                if ((now >= nextSendMs || changed) && (directArti ||
-                        TorService.getTransportGate()?.isOpenNow() == true)) {
+                val routine = now >= nextSendMs || changed
+                if ((routine || cadence.due(SystemClock.elapsedRealtime())) &&
+                        SessionManager.isUnlocked(context) && networkReady() &&
+                        (directArti || TorService.getTransportGate()?.isOpenNow() == true) &&
+                        roster.isLocalAuthorized(account, identity.deviceId, 4)) {
+                    cadence.pumped(SystemClock.elapsedRealtime())
                     pumpGroup(groupWriters, account, identity, roster, messages, delivery,
                         database, now)
-                    nextSendMs = now + 10_000L
+                    if (routine) nextSendMs = now + 10_000L
                 }
-                delay(250)
+                val pause = cadence.pauseMillis(handledGroup)
+                if (pause == 0L) kotlinx.coroutines.yield() else delay(pause)
             }
         } finally {
             withContext(NonCancellable) { groupWriters.stop(); chatJob.cancelAndJoin() }
@@ -675,7 +701,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
                                  roster: DeviceRosterStore,
                                  receiver: DelegatedGroupReceiver,
                                  delivery: DelegatedGroupDeliveryStore,
-                                 database: SecureLegionDatabase) {
+                                 database: SecureLegionDatabase, cadence: GroupPollCadence) {
         val incoming = DeviceGroupFrame.parse(wire)
         if (incoming.kind.isName) {
             if (!SessionManager.isUnlocked(context)) return
@@ -698,13 +724,17 @@ internal class DeviceRosterRuntime(private val context: Context) {
             return
         }
         if (incoming.isAcknowledgment) {
-            if (delivery.acknowledge(wire, account, identity))
+            if (!SessionManager.isUnlocked(context) ||
+                !roster.isLocalAuthorized(account, identity.deviceId, 0x04)) return
+            if (delivery.acknowledge(wire, account, identity)) {
+                cadence.committed()
                 context.sendBroadcast(Intent("com.securelegion.NEW_GROUP_MESSAGE").apply {
                     setPackage(context.packageName)
                     putExtra("GROUP_ID", incoming.groupId.joinToString("") {
                         "%02x".format(it.toInt() and 255)
                     })
                 })
+            }
             return
         }
         require(incoming.kind == DeviceGroupFrame.Kind.DATA ||

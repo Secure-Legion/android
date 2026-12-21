@@ -344,6 +344,78 @@ class GroupReceiptDeviceTest {
         }
     }
 
+    /** Real encrypted packets, but no network or account enrollment. Hold back two
+     * destinations, then deliver in a different order and rotate the sender. */
+    @Test fun fourAccountsCatchUpIndependently() = isolated { a, b ->
+        Peer().use { c ->
+            Peer().use { d ->
+                val peers = listOf(a, b, c, d)
+                for (owner in peers) for (peer in peers) {
+                    if (owner !== peer && (owner == c || owner == d || peer == c || peer == d)) {
+                        owner.rosters.acceptSignedRoster(peer.roster, peer.account, null)
+                    }
+                }
+                val group = a.groups.createGroup("Offline group", a.account, a.device)
+                fun pending(sender: Peer): Map<String, DelegatedGroupDeliveryStore.Due> {
+                    sender.delivery.prepare(sender.account, sender.device)
+                    return sender.delivery.due(sender.account, sender.device).associateBy { it.deviceId }
+                }
+                fun deliver(sender: Peer, packets: Map<String, DelegatedGroupDeliveryStore.Due>,
+                            recipients: List<Peer>) {
+                    for (peer in recipients) {
+                        val packet = packets.getValue(peer.device.deviceId)
+                        val ack = peer.receive(packet)
+                        sender.settle(ack)
+                    }
+                }
+                for (index in 1..3) {
+                    val joining = peers[index]
+                    a.groups.inviteMember(group, a.account, joining.account, a.device)
+                    deliver(a, pending(a), peers.subList(1, index + 1))
+                    assertTrue(joining.groups.acceptInvite(group, joining.account, joining.device))
+                    deliver(joining, pending(joining), peers.take(index))
+                }
+                val expected = (1..120).map { "sequence-$it" }
+                a.send(group, expected.first())
+                val initial = pending(a)
+                assertEquals(3, initial.size)
+                val ack = b.receive(initial.getValue(b.device.deviceId))
+                assertEquals("Pending", a.groups.display(group, a.account).messages.single().deliveryStatus)
+                a.settle(ack)
+                assertFalse(a.delivery.acknowledge(ack, a.account, a.device))
+                assertNotEquals("Pending", a.groups.display(group, a.account).messages.single().deliveryStatus)
+                val remaining = a.delivery.due(a.account, a.device)
+                assertEquals(setOf(c.device.deviceId, d.device.deviceId), remaining.map { it.deviceId }.toSet())
+                deliver(a, initial, listOf(d, c))
+                // Keep A offline while the other installations exchange the second message.
+                b.send(group, expected[1])
+                val second = pending(b)
+                deliver(b, second, listOf(d, c))
+                assertEquals(a.device.deviceId, b.delivery.due(b.account, b.device).single().deviceId)
+                deliver(b, second, listOf(a))
+                for (index in 2 until expected.size) {
+                    val sender = peers[index % peers.size]
+                    sender.send(group, expected[index])
+                    deliver(sender, pending(sender), peers.reversed().filter { it !== sender })
+                }
+                fun history(peer: Peer) = peer.groups.display(group, peer.account, limit = 200).messages
+                val reference = history(a).associate { it.id to it.text }
+                assertEquals(expected.size, reference.size)
+                assertTrue(reference.values.toSet() == expected.toSet())
+                for (peer in peers) {
+                    assertTrue(peer.delivery.due(peer.account, peer.device).isEmpty())
+                    val latest = peer.groups.display(group, peer.account)
+                    assertEquals(100, latest.messages.size)
+                    assertTrue(latest.hasOlder)
+                    val full = history(peer)
+                    assertEquals(120, full.size)
+                    assertTrue(full.associate { it.id to it.text } == reference)
+                    assertTrue(full.none { it.deliveryStatus == "Pending" })
+                }
+            }
+        }
+    }
+
     @Test fun reorderedEncryptedChunksAssembleOnce() = isolated { a, b ->
         val store = DelegatedGroupChunkStore(b.db)
         val size = DeviceGroupFrame.CHUNK_BYTES

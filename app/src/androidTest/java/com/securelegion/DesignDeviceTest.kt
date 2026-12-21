@@ -107,8 +107,12 @@ class DesignDeviceTest {
         }
     }
 
-    @Test fun offlineGroupHistoryAndScroll() {
-        val reopen = InstrumentationRegistry.getArguments().getString("reopenFixture") == "true"
+    @Test fun offlineGroupHistoryAndScroll() = exerciseGroupHistory(refreshBurst = false)
+
+    @Test fun offlineGroupRefreshDuringBurstAndResume() = exerciseGroupHistory(refreshBurst = true)
+
+    private fun exerciseGroupHistory(refreshBurst: Boolean) {
+        val reopen = !refreshBurst && InstrumentationRegistry.getArguments().getString("reopenFixture") == "true"
         val keys = if (reopen) {
             assumeTrue(InstrumentationRegistry.getArguments().getString("disposableEmulator") == "true")
             assumeTrue(app.packageName.endsWith(".pqtest") && android.os.Build.MODEL.contains("sdk_gphone"))
@@ -150,7 +154,8 @@ class DesignDeviceTest {
         val launch = Intent(app, GroupChatActivity::class.java)
             .putExtra(GroupChatActivity.EXTRA_GROUP_ID, group).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ActivityScenario.launch<GroupChatActivity>(launch).use { scenario ->
-            fun awaitRows(count: Int) {
+            fun awaitRows(count: Int, signedIds: Set<String>? = null) {
+                var unsigned = 0
                 val deadline = SystemClock.elapsedRealtime() + 30000
                 while (SystemClock.elapsedRealtime() < deadline) {
                     var ready = false
@@ -158,11 +163,18 @@ class DesignDeviceTest {
                         val list = it.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.messagesRecyclerView)
                         ready = list.adapter?.itemCount == count && list.childCount > 0 &&
                             !list.hasPendingAdapterUpdates() && !list.isLayoutRequested && !list.isAnimating
+                        if (ready && signedIds != null) {
+                            val rows = (list.adapter as com.securelegion.ui.adapters.GroupMessageAdapter).currentList
+                            // A draft and its committed message have the same body and row count.
+                            // Wait for the actual identities, then check delivery state independently.
+                            unsigned = rows.count { row -> row.messageId !in signedIds }
+                            ready = unsigned == 0
+                        }
                     }
                     if (ready) return
                     SystemClock.sleep(100)
                 }
-                fail("Expected $count group rows")
+                fail("Expected $count group rows, $unsigned still unmatched")
             }
             awaitRows(100)
             var anchorId = ""
@@ -190,6 +202,47 @@ class DesignDeviceTest {
                 assertEquals("History scrolled on prepend", anchorTop, layout.getDecoratedTop(visible!!))
                 list.scrollBy(0, -100000)
                 assertEquals(0, layout.findFirstVisibleItemPosition())
+            }
+            if (refreshBurst) {
+                fun burst() {
+                    repeat(120) {
+                        app.sendBroadcast(Intent("com.securelegion.NEW_GROUP_MESSAGE")
+                            .setPackage(app.packageName).putExtra("GROUP_ID", group))
+                    }
+                }
+                fun append(index: Int) {
+                    LocalDeviceIdentity.loadExisting(app).use { device ->
+                        val draft = outbox.enqueue(group, account, device.deviceId, "fixture-$index")
+                        outbox.convert(draft.id, account, device)
+                    }
+                }
+                burst()
+                append(121)
+                burst()
+                awaitRows(121)
+                scenario.moveToState(Lifecycle.State.CREATED)
+                append(122)
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                burst()
+                val committed = groups.display(group, account, limit = 200)
+                assertTrue(committed.drafts.isEmpty())
+                assertFalse(committed.hasOlder)
+                assertEquals(122, committed.messages.size)
+                assertEquals(0, committed.messages.count { it.deliveryStatus != null })
+                val signedIds = committed.messages.map { it.id }.toSet()
+                assertEquals(122, signedIds.size)
+                awaitRows(122, signedIds)
+                scenario.onActivity {
+                    val list = it.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.messagesRecyclerView)
+                    val rows = (list.adapter as com.securelegion.ui.adapters.GroupMessageAdapter).currentList
+                    assertEquals(122, rows.map { row -> row.messageId }.distinct().size)
+                    assertTrue(rows.map { row -> row.text }.toSet() ==
+                        (expected + listOf("fixture-121", "fixture-122")).toSet())
+                    assertTrue(rows.associate { row -> row.messageId to row.text } ==
+                        committed.messages.associate { msg -> msg.id to msg.text })
+                    assertEquals(0, rows.count { row -> !row.isSentByMe })
+                    assertEquals(0, rows.count { row -> row.awaitingReceipt || row.failed })
+                }
             }
         }
     }
