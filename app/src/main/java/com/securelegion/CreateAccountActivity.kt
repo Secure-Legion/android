@@ -92,7 +92,6 @@ class CreateAccountActivity : AppCompatActivity(), KeyboardVisibilityListener {
         style.accountHeader(this,if (isRestore) "Restore account" else "Create account",
             "Pick a username and choose how you’ll unlock Secure on this device.")
         findViewById<View>(R.id.createButtonContainer).background = style.shape(style.accent,30)
-        findViewById<TextView>(R.id.noPasswordHelperText).setTextColor(style.muted)
         if (isRestore) findViewById<TextView>(R.id.createAccountButton).text = "Restore account"
         for (id in listOf(R.id.usernameContainer,R.id.customPasswordToggleContainer,
             R.id.biometricToggleContainer,R.id.passwordContainer,R.id.confirmPasswordContainer)) {
@@ -161,7 +160,7 @@ class CreateAccountActivity : AppCompatActivity(), KeyboardVisibilityListener {
         // Set base text color to gray
         spannable.setSpan(ForegroundColorSpan(ContextCompat.getColor(this, R.color.lock_title_gray)), 0, fullText.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 
-        // Make "Import" clickable and white
+        // Use the theme's primary text color for the import link.
         val clickableSpan = object : ClickableSpan() {
             override fun onClick(widget: View) {
                 // Navigate to Import Account screen
@@ -203,7 +202,7 @@ class CreateAccountActivity : AppCompatActivity(), KeyboardVisibilityListener {
             passwordMatchText.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
         } else {
             passwordMatchText.text = "Passwords do not match"
-            passwordMatchText.setTextColor(ContextCompat.getColor(this, R.color.text_muted))
+            passwordMatchText.setTextColor(ContextCompat.getColor(this, R.color.pqe_neutral_text))
         }
     }
 

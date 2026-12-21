@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import com.securelegion.models.FriendInviteQr
 import android.graphics.Bitmap
 import android.os.Bundle
 import com.securelegion.design.*
@@ -90,7 +91,7 @@ class WalletIdentityActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.expiryCountdownTextStandalone).setCompoundDrawablesRelative(
             design.glyph(R.drawable.ic_clock,design.highlight,16),null,null,null)
         findViewById<View>(R.id.scanProfileQr).setOnClickListener {
-            startActivity(Intent(this,AddFriendActivity::class.java).putExtra("AUTO_SCAN",true))
+            startActivity(Intent(this,AddFriendActivity::class.java).putExtra(AddFriendActivity.AUTO_SCAN,true))
         }
         findViewById<View>(R.id.portraitIdentity).setOnClickListener { showImagePickerDialog() }
 
@@ -202,7 +203,7 @@ class WalletIdentityActivity : AppCompatActivity() {
                 val keyManager = KeyManager.getInstance(this@WalletIdentityActivity)
                 val friendRequestOnion = keyManager.getFriendRequestOnion() ?: return@withContext null
 
-                val pin = keyManager.getContactPin() ?: ""
+                val pin = keyManager.getContactPin()
                 val username = keyManager.getUsername() ?: ""
 
                 // Compute uses and expiry for QR badge
@@ -216,43 +217,15 @@ class WalletIdentityActivity : AppCompatActivity() {
                     rotationTimestamp + rotationIntervalMs
                 } else 0L
 
-                // Static expiry text for the bitmap (visible when shared)
-                val expiryText = if (expiryMs > 0) {
-                    val remainingMs = expiryMs - System.currentTimeMillis()
-                    if (remainingMs > 0) {
-                        val hours = remainingMs / (60 * 60 * 1000)
-                        val minutes = (remainingMs % (60 * 60 * 1000)) / (60 * 1000)
-                        "Expires ${hours}h ${minutes}m"
-                    } else "Rotation pending"
-                } else null
-
                 // Build QR content with optional expiry timestamp.
                 // Prefix `sl1:` tags this as SecureLegion QR format v1 — lets future
                 // formats (sl2:, sl3:) be rejected cleanly by older parsers instead
                 // of being misread. Unprefixed QRs are still accepted for back-compat.
                 val inviteToken = keyManager.getInviteToken() ?: keyManager.generateAndStoreInviteToken()
-                val qrContent = buildString {
-                    append("sl1:")
-                    if (username.isNotEmpty()) append("$username@")
-                    append(friendRequestOnion)
-                    if (pin.isNotEmpty()) append("@$pin")
-                    if (expiryMs > 0) append("@exp$expiryMs")
-                    append("@tok$inviteToken")
-                }
+                val qrContent = FriendInviteQr.encode(username, friendRequestOnion, pin, inviteToken, expiryMs)
+                    ?: return@withContext null
 
-                // Generate branded QR code (static expiry baked in for shares,
-                // live overlay covers it on-screen)
-                val bitmap = com.securelegion.utils.BrandedQrGenerator.generate(
-                    this@WalletIdentityActivity,
-                    com.securelegion.utils.BrandedQrGenerator.QrOptions(
-                        content = qrContent,
-                        size = 512,
-                        showLogo = false,
-                        mintText = null,
-                        expiryText = null,
-                        showWebsite = false, highContrast = true
-                    )
-                )
+                val bitmap = com.securelegion.utils.BrandedQrGenerator.friendInvite(this@WalletIdentityActivity, qrContent)
 
                 val settingsHash = "$rotationIntervalMs:$maxUses"
                 QrGenResult(
@@ -280,6 +253,11 @@ class WalletIdentityActivity : AppCompatActivity() {
                     }
                 }
                 startExpiryCountdown(result.expiryMs)
+            } else {
+                cachedQrBitmap = null
+                currentQrBitmap = null
+                findViewById<ImageView>(R.id.qrCodeImage).setImageDrawable(null)
+                ThemedToast.show(this@WalletIdentityActivity, "Your invite isn’t ready. Open your profile again to retry.")
             }
         }
     }
@@ -411,7 +389,7 @@ class WalletIdentityActivity : AppCompatActivity() {
                 keyManager.resetPinDecryptCount()
                 keyManager.clearPreviousPin()
 
-                Log.i("WalletIdentity", "Identity changed: new onion=$newOnion")
+                Log.i("WalletIdentity", "Friend invite identity changed")
 
                 // Request Tor restart to publish new .onion
                 com.securelegion.services.TorService.requestRestart("friend request identity changed")
@@ -544,8 +522,6 @@ class WalletIdentityActivity : AppCompatActivity() {
                 // Get new addresses
                 val newWalletAddress = keyManager.getSolanaAddress()
                 val newOnionAddress = keyManager.getTorOnionAddress()
-                Log.i("WalletIdentity", "New wallet: $newWalletAddress")
-                Log.i("WalletIdentity", "New onion: $newOnionAddress")
 
                 // Step 3: Generate username from current username text
                 val usernameText = findViewById<TextView>(R.id.usernameText).text.toString().removePrefix("@")
@@ -556,12 +532,10 @@ class WalletIdentityActivity : AppCompatActivity() {
                 // Step 4: Create friend request .onion and derive IPFS CID (v2.0)
                 Log.i("WalletIdentity", "Creating friend request .onion address...")
                 val friendRequestOnion = keyManager.createFriendRequestOnion()
-                Log.i("WalletIdentity", "Friend request .onion: $friendRequestOnion")
 
                 Log.i("WalletIdentity", "Deriving IPFS CID from seed...")
                 val ipfsCid = keyManager.deriveIPFSCID(mnemonic)
                 keyManager.storeIPFSCID(ipfsCid)
-                Log.i("WalletIdentity", "IPFS CID: $ipfsCid")
 
                 // Step 5: Create and upload new contact card
                 ThemedToast.show(this@WalletIdentityActivity, "Uploading contact card...")
@@ -594,8 +568,6 @@ class WalletIdentityActivity : AppCompatActivity() {
                 keyManager.storeUsername(username)
 
                 Log.i("WalletIdentity", "New identity created successfully!")
-                Log.i("WalletIdentity", "CID: $ipfsCid (deterministic from seed)")
-                Log.i("WalletIdentity", "PIN: $newPin")
 
                 // Refresh UI
                 loadUsername()
@@ -626,7 +598,6 @@ class WalletIdentityActivity : AppCompatActivity() {
 
             if (username != null) {
                 usernameTextView.text = "@$username"
-                Log.i("WalletIdentity", "Loaded username: $username")
             } else {
                 usernameTextView.text = "@USER"
                 Log.d("WalletIdentity", "No username stored yet")

@@ -3,6 +3,7 @@ package com.securelegion
 import android.content.Context
 import android.util.Log
 import androidx.core.os.UserManagerCompat
+import com.securelegion.design.DisplayMode
 import com.securelegion.utils.BiometricAuthHelper
 import com.securelegion.utils.SessionManager
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +59,9 @@ object SecureRuntime {
 
         var success = false
         try {
+            // Welcome and account setup also need the mode before their views inflate.
+            DisplayMode.initialize(app)
+
             // Auto-start Tor if account exists (was Application.onCreate:94-119).
             try {
                 val keyManager = com.securelegion.crypto.KeyManager.getInstance(app)

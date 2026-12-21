@@ -49,7 +49,7 @@ class SecureLegionApplication : Application() {
         // super FIRST — no logic before super.onCreate() because anything that touches
         // Credential Encrypted (CE) storage in pre-super space crashes during direct-boot
         // (Android calls Application.onCreate before the user has unlocked).
-        // Theme mode application moved to BaseActivity.applyThemeFromPrefs().
+        // SecureRuntime applies the saved display mode after unlock.
         super.onCreate()
 
         // CRITICAL: Check if we're in the main process. Skip ALL init in non-main processes.

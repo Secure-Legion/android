@@ -4,9 +4,16 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.os.Bundle
 import android.util.Log
+import android.view.Gravity
 import android.view.View
+import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageProxy
@@ -24,6 +31,8 @@ import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import com.securelegion.design.Design
+import com.securelegion.design.flex
 import com.securelegion.utils.ThemedToast
 import java.util.EnumMap
 import java.util.concurrent.ExecutorService
@@ -37,7 +46,11 @@ class QRScannerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_qr_scanner)
+        if (intent.getBooleanExtra(FRIEND_INVITE, false)) {
+            showFriendCamera()
+        } else {
+            setContentView(R.layout.activity_qr_scanner)
+        }
         previewView = findViewById(R.id.previewView)
         analyzerExecutor = Executors.newSingleThreadExecutor()
 
@@ -63,6 +76,52 @@ class QRScannerActivity : AppCompatActivity() {
                 this, arrayOf(Manifest.permission.CAMERA), REQUEST_CODE_PERMISSIONS
             )
         }
+    }
+
+    private fun showFriendCamera() = with(Design(this)) {
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        val root = FrameLayout(ctx).apply {
+            setBackgroundColor(Color.BLACK)
+            fitsSystemWindows = true
+        }
+        root.addView(PreviewView(ctx).apply { id = R.id.previewView }, -1, -1)
+        root.addView(object : View(ctx) {
+            private val frame = RectF()
+            private val shade = Path()
+            private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+            override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+                val half = minOf(w * .36f, h * .29f)
+                frame.set(w / 2f - half, h / 2f - half, w / 2f + half, h / 2f + half)
+                shade.reset()
+                shade.fillType = Path.FillType.EVEN_ODD
+                shade.addRect(0f, 0f, w.toFloat(), h.toFloat(), Path.Direction.CW)
+                shade.addRoundRect(frame, d(26).toFloat(), d(26).toFloat(), Path.Direction.CW)
+            }
+
+            override fun onDraw(canvas: Canvas) {
+                paint.style = Paint.Style.FILL
+                paint.color = 0x99000000.toInt()
+                canvas.drawPath(shade, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = d(3).toFloat()
+                paint.color = accent
+                canvas.drawRoundRect(frame, d(26).toFloat(), d(26).toFloat(), paint)
+            }
+        }, -1, -1)
+        root.addView(row().apply {
+            setPadding(d(16), d(12), d(16), d(12))
+            addView(icon(R.drawable.ic_back_arrow,"Back",Color.WHITE) { finish() }.apply {
+                id = R.id.backButton
+            },d(48),d(48))
+            flex(text("Scan QR code",22,true,Color.WHITE).apply { gravity = Gravity.CENTER })
+            addView(android.widget.Space(ctx),d(48),1)
+        }, FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
+        root.addView(text("Center your friend’s Secure QR code in the frame.",16,false,Color.WHITE).apply {
+            gravity = Gravity.CENTER
+            setPadding(d(24),d(10),d(24),d(28))
+        }, FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+        setContentView(root)
     }
 
     private fun onQRCodeScanned(text: String) {
@@ -223,6 +282,7 @@ class QRScannerActivity : AppCompatActivity() {
     }
 
     companion object {
+        const val FRIEND_INVITE = "friend_invite"
         private const val TAG = "QRScannerActivity"
         private const val REQUEST_CODE_PERMISSIONS = 10
     }

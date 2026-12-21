@@ -8,11 +8,11 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.graphics.ColorUtils
 import com.securelegion.design.ChatAppearance
 import com.securelegion.design.ChatColor
 import com.securelegion.design.Design
+import com.securelegion.design.DisplayMode
 import com.securelegion.design.flex
 import com.securelegion.design.line
 
@@ -31,7 +31,7 @@ class AppearanceActivity : BaseActivity() {
             val display = findViewById<LinearLayout>(R.id.displayOptions)
             display.line(text("Display mode", 16, true), 0)
             display.line(choices(listOf("system" to "System", "light" to "Light", "dark" to "Dark"),
-                { prefs.getString("app_theme_mode", "system") ?: "system" }, ::changeMode), 6)
+                { DisplayMode.current(prefs) }, ::changeMode), 6)
             display.line(text("Color theme", 16, true), 14)
             display.line(choices(listOf("navy" to "Navy", "lime" to "Lime", "gray" to "Gray"), { palette }) { key ->
                 prefs.edit().putString("secure_palette", key).apply()
@@ -92,13 +92,8 @@ class AppearanceActivity : BaseActivity() {
     }
 
     private fun changeMode(mode: String) {
-        prefs.edit().putString("app_theme_mode", mode).apply()
+        DisplayMode.select(prefs, mode)
         render.forEach { it() }
-        AppCompatDelegate.setDefaultNightMode(when (mode) {
-            "light" -> AppCompatDelegate.MODE_NIGHT_NO
-            "dark" -> AppCompatDelegate.MODE_NIGHT_YES
-            else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-        })
     }
 
     private fun <K> choices(options: List<Pair<K, String>>, value: () -> K, choose: (K) -> Unit) = with(style) {

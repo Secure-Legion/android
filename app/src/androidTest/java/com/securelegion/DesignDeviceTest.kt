@@ -26,7 +26,9 @@ import com.securelegion.database.SecureLegionDatabase
 import com.securelegion.database.dao.*
 import com.securelegion.database.entities.*
 import com.securelegion.models.ContactCard
+import com.securelegion.models.FriendInviteQr
 import com.securelegion.services.MessageService
+import com.securelegion.utils.BrandedQrGenerator
 import com.securelegion.utils.SessionManager
 import com.securelegion.utils.SupportChatRepository
 import com.securelegion.views.EncryptionBadge
@@ -58,7 +60,7 @@ class DesignDeviceTest {
         keys.precomputeAllOnionAddresses()
         keys.storeUsernameFromDeviceSync("LocalFixture")
         keys.storeIPFSCID("local-test")
-        keys.storeContactPin("012345")
+        keys.storeContactPin("0012345678")
         SessionManager.setUnlocked(app)
         return keys
     }
@@ -202,6 +204,93 @@ class DesignDeviceTest {
 
     private fun Activity.label(text: String) = (window.decorView as ViewGroup).descendants
         .filterIsInstance<TextView>().first { it.text.toString() == text }
+
+    @Test fun friendInviteDoesNotRevealManualEntry() {
+        val keys = freshAccount()
+        val address = checkNotNull(keys.getFriendRequestOnion())
+        val token = "0123456789abcdef".repeat(2)
+        val card = """{"friend_request_onion":"$address","contact_pin":"001-234-5678","invite_token":"$token"}"""
+        assertEquals("0012345678", FriendInviteQr.parse(card).pin)
+        val payload = requireNotNull(FriendInviteQr.encode("Sam", address, keys.getContactPin(), token, 0))
+        val bitmap = requireNotNull(BrandedQrGenerator.friendInvite(app, payload))
+        val image = java.io.File(app.cacheDir, "test-friend-qr.png")
+        image.outputStream().use { assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
+        bitmap.recycle()
+        ActivityScenario.launch(AddFriendActivity::class.java).use { scenario ->
+            scenario.onActivity { screen ->
+                fun assertOptions() {
+                    assertTrue(screen.label("Scan QR code").isShown)
+                    assertTrue(screen.label("Choose from Photos").isShown)
+                    assertFalse((screen.window.decorView as ViewGroup).descendants.any { it is android.widget.EditText })
+                }
+                assertOptions()
+                screen.handleScannedQrData("sl1:Sam@$address@tok$token")
+                assertOptions()
+                assertTrue(screen.label("This invite is incomplete. Ask your friend to share a new QR code.").isShown)
+                screen.handleScannedQrData("sl1:Sam@$address@0012345678@exp1@tok$token")
+                assertOptions()
+                assertTrue(screen.label("This invite has expired. Ask your friend for a new QR code.").isShown)
+                val scanned = checkNotNull(screen.readGalleryQr(android.net.Uri.fromFile(image)))
+                assertEquals(payload, scanned)
+                screen.handleScannedQrData(scanned)
+                assertOptions()
+                assertTrue(screen.label("This is your own QR code. Scan a friend’s code instead.").isShown)
+                screen.handleScannedQrData("not-an-invite")
+                assertOptions()
+                assertTrue(app.getSharedPreferences("friend_requests",0)
+                    .getStringSet("pending_requests_v2",emptySet()).isNullOrEmpty())
+            }
+        }
+    }
+
+    @Test fun completeInviteQueuesOnceWithoutTyping() {
+        val keys = freshAccount()
+        // Deliberately synthetic address with no corresponding Tor service.
+        val destination = "a".repeat(56) + ".onion"
+        val token = "0123456789abcdef".repeat(2)
+        val qr = "sl1:Sam@$destination@012-345-6789@tok$token"
+        val db = SecureLegionDatabase.getInstance(app, keys.getDatabasePassphrase())
+        ActivityScenario.launch(AddFriendActivity::class.java).use { scenario ->
+            scenario.onActivity { screen ->
+                screen.handleScannedQrData(qr)
+                screen.handleScannedQrData(qr)
+            }
+            val prefs = app.getSharedPreferences("friend_requests", 0)
+            val deadline = SystemClock.elapsedRealtime() + 10000
+            while (prefs.getStringSet("pending_requests_v2", emptySet()).isNullOrEmpty() &&
+                SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(100)
+            assertEquals(1, prefs.getStringSet("pending_requests_v2", emptySet())?.size)
+            val row = runBlocking { db.pendingFriendRequestDao().getAllUnfinished().single() }
+            assertEquals(destination, row.recipientOnion)
+            assertEquals("0123456789", row.recipientPin)
+            val envelope = com.securelegion.services.FriendRequestEnvelope.parse(checkNotNull(row.phase1PayloadJson))
+            assertEquals(token, envelope?.inviteToken)
+        }
+    }
+
+    @Test fun profileAndContactsOpenFriendCamera() {
+        val keys = freshAccount()
+        keys.generateAndStoreInviteToken()
+        fun verifyCamera() {
+            onView(androidx.test.espresso.matcher.ViewMatchers.withId(R.id.previewView))
+                .check(matches(androidx.test.espresso.matcher.ViewMatchers.isDisplayed()))
+            onView(withText("Contact PIN")).check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist())
+            androidx.test.espresso.Espresso.pressBack()
+        }
+        ActivityScenario.launch(WalletIdentityActivity::class.java).use { profile ->
+            profile.onActivity { it.findViewById<View>(R.id.scanProfileQr).performClick() }
+            verifyCamera()
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { main ->
+            main.onActivity {
+                it.findViewById<View>(R.id.navContacts).performClick()
+                it.findViewById<View>(R.id.newMessageBtn).performClick()
+            }
+            onView(withText("Choose from Photos")).check(matches(androidx.test.espresso.matcher.ViewMatchers.isDisplayed()))
+            onView(withText("Scan QR code")).perform(click())
+            verifyCamera()
+        }
+    }
 
     @Test fun welcomeAndImport() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposableEmulator") == "true")

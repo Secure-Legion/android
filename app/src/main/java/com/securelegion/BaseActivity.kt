@@ -9,7 +9,6 @@ import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.app.AppCompatDelegate
 import com.securelegion.utils.BadgeUtils
 
 /**
@@ -34,7 +33,6 @@ abstract class BaseActivity : AppCompatActivity() {
     private var isLaunchingActivity = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        applyThemeMode()
         super.onCreate(savedInstanceState)
 
         // Direct-Boot belt-and-suspenders: ensure SecureRuntime is initialized once
@@ -48,19 +46,6 @@ abstract class BaseActivity : AppCompatActivity() {
             android.view.WindowManager.LayoutParams.FLAG_SECURE,
             android.view.WindowManager.LayoutParams.FLAG_SECURE
         )
-    }
-
-    private fun applyThemeMode() {
-        val prefs = getSharedPreferences("app_settings", MODE_PRIVATE)
-        val mode = prefs.getString("app_theme_mode", "system") ?: "system"
-        val target = when (mode) {
-            "light" -> AppCompatDelegate.MODE_NIGHT_NO
-            "system" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-            else -> AppCompatDelegate.MODE_NIGHT_YES
-        }
-        if (AppCompatDelegate.getDefaultNightMode() != target) {
-            AppCompatDelegate.setDefaultNightMode(target)
-        }
     }
 
     override fun onResume() {

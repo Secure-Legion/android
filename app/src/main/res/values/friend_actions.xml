@@ -1,0 +1,5 @@
+<resources>
+    <item name="optionScanQr" type="id" />
+    <item name="optionGalleryQr" type="id" />
+    <item name="optionShareInvite" type="id" />
+</resources>

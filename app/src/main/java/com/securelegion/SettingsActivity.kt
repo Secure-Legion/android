@@ -15,7 +15,7 @@ import androidx.core.widget.doAfterTextChanged
 import android.widget.RadioButton
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.app.AppCompatDelegate
+import com.securelegion.design.DisplayMode
 import androidx.appcompat.widget.SwitchCompat
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.securelegion.crypto.KeyManager
@@ -332,7 +332,7 @@ class SettingsActivity : BaseActivity() {
         dialog.setContentView(sheetView)
 
         val prefs = getSharedPreferences("app_settings", MODE_PRIVATE)
-        val currentMode = prefs.getString("app_theme_mode", "system") ?: "system"
+        val currentMode = DisplayMode.current(prefs)
 
         val radioDark = sheetView.findViewById<RadioButton>(R.id.radioDark)
         val radioLight = sheetView.findViewById<RadioButton>(R.id.radioLight)
@@ -345,12 +345,7 @@ class SettingsActivity : BaseActivity() {
         }
 
         fun applyTheme(mode: String) {
-            prefs.edit().putString("app_theme_mode", mode).apply()
-            when (mode) {
-                "dark" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
-                "light" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
-                "system" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
-            }
+            DisplayMode.select(prefs, mode)
             dialog.dismiss()
         }
 

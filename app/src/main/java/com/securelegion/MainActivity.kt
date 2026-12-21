@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.securelegion.design.addFriendPanel
+import com.securelegion.models.FriendInviteQr
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -1794,42 +1796,21 @@ class MainActivity : BaseActivity() {
     }
 
     private fun showAddContactBottomSheet() {
-        val bottomSheet = com.securelegion.utils.GlassBottomSheetDialog(this)
-        val view = layoutInflater.inflate(R.layout.bottom_sheet_add_contact, null)
-        bottomSheet.setContentView(view)
-
-        bottomSheet.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        bottomSheet.window?.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+        val sheet = com.securelegion.utils.GlassBottomSheetDialog(this)
+        fun startInvite(source: String) {
+            sheet.dismiss()
+            startActivityWithSlideAnimation(Intent(this, AddFriendActivity::class.java).putExtra(source, true))
+        }
+        sheet.setContentView(com.securelegion.design.Design(this).addFriendPanel(
+            close = { sheet.dismiss() },
+            scan = { startInvite(AddFriendActivity.AUTO_SCAN) },
+            gallery = { startInvite(AddFriendActivity.AUTO_GALLERY) },
+            share = { sheet.dismiss(); shareInviteQrCode() }
+        ))
+        sheet.show()
+        sheet.window?.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
             ?.setBackgroundResource(android.R.color.transparent)
-        view.post {
-            (view.parent as? View)?.setBackgroundResource(android.R.color.transparent)
-        }
-
-        // Option 1: Scan QR Code — open camera scanner directly
-        view.findViewById<View>(R.id.optionScanQr).setOnClickListener {
-            bottomSheet.dismiss()
-            val intent = Intent(this, AddFriendActivity::class.java)
-            intent.putExtra("AUTO_SCAN", true)
-            startActivityWithSlideAnimation(intent)
-        }
-
-        // Option 2: Add QR from Gallery — open gallery picker directly
-        view.findViewById<View>(R.id.optionGalleryQr).setOnClickListener {
-            bottomSheet.dismiss()
-            val intent = Intent(this, AddFriendActivity::class.java)
-            intent.putExtra("AUTO_GALLERY", true)
-            startActivityWithSlideAnimation(intent)
-        }
-
-        // Option 3: Share Invite — directly share the QR code via Android's share sheet.
-        // (The previous intermediate QR-or-manual sheet is gone; manual text sharing
-        // was removed because QR is the only supported flow now.)
-        view.findViewById<View>(R.id.optionShareInvite).setOnClickListener {
-            bottomSheet.dismiss()
-            shareInviteQrCode()
-        }
-
-        bottomSheet.show()
+        sheet.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
     }
 
     private fun shareInviteQrCode() {
@@ -1838,7 +1819,7 @@ class MainActivity : BaseActivity() {
                 val bitmap = withContext(Dispatchers.Default) {
                     val keyManager = KeyManager.getInstance(this@MainActivity)
                     val friendRequestOnion = keyManager.getFriendRequestOnion() ?: return@withContext null
-                    val pin = keyManager.getContactPin() ?: ""
+                    val pin = keyManager.getContactPin()
                     val username = keyManager.getUsername() ?: ""
 
                     val securityPrefs = getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
@@ -1848,39 +1829,11 @@ class MainActivity : BaseActivity() {
                         rotationTimestamp + rotationIntervalMs
                     } else 0L
 
-                    val expiryText = if (expiryMs > 0) {
-                        val remainingMs = expiryMs - System.currentTimeMillis()
-                        if (remainingMs > 0) {
-                            val hours = remainingMs / (60 * 60 * 1000)
-                            val minutes = (remainingMs % (60 * 60 * 1000)) / (60 * 1000)
-                            "Expires ${hours}h ${minutes}m"
-                        } else "Rotation pending"
-                    } else null
-
-                    val decryptCount = keyManager.getPinDecryptCount()
-                    val maxUses = securityPrefs.getInt("pin_max_uses", 5)
-                    val mintText = if (maxUses > 0) "$decryptCount/$maxUses" else null
-
                     val inviteToken = keyManager.getInviteToken() ?: keyManager.generateAndStoreInviteToken()
-                    val qrContent = buildString {
-                        if (username.isNotEmpty()) append("$username@")
-                        append(friendRequestOnion)
-                        if (pin.isNotEmpty()) append("@$pin")
-                        if (expiryMs > 0) append("@exp$expiryMs")
-                        append("@tok$inviteToken")
-                    }
+                    val qrContent = FriendInviteQr.encode(username, friendRequestOnion, pin, inviteToken, expiryMs)
+                        ?: return@withContext null
 
-                    com.securelegion.utils.BrandedQrGenerator.generate(
-                        this@MainActivity,
-                        com.securelegion.utils.BrandedQrGenerator.QrOptions(
-                            content = qrContent,
-                            size = 512,
-                            showLogo = false,
-                            mintText = mintText,
-                            expiryText = expiryText,
-                            showWebsite = false
-                        )
-                    )
+                    com.securelegion.utils.BrandedQrGenerator.friendInvite(this@MainActivity, qrContent)
                 }
 
                 if (bitmap == null) {

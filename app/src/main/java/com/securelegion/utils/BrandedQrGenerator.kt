@@ -31,6 +31,11 @@ object BrandedQrGenerator {
     private fun badgeBgColor(context: Context) = ContextCompat.getColor(context, R.color.qr_badge_bg)
     private fun badgeTextColor(context: Context) = ContextCompat.getColor(context, R.color.qr_badge_text)
 
+    // Keep the finder patterns clear in both the on-screen profile and shared image.
+    fun friendInvite(context: Context, content: String) = generate(context, QrOptions(
+        content = content, size = 512, showLogo = false, showWebsite = false, highContrast = true
+    ))
+
     data class QrOptions(
         val content: String,
         val size: Int = 512,

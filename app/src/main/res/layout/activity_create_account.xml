@@ -44,8 +44,8 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:hint="Username"
-                android:textColorHint="@color/lock_password_hint"
-                android:textColor="#FFFFFF"
+                android:textColorHint="@color/pqe_neutral_text"
+                android:textColor="@color/text_primary"
                 android:fontFamily="@font/poppins_medium"
                 android:textSize="16sp"
                 android:background="@android:color/transparent"
@@ -88,7 +88,7 @@
                 android:text="Use custom password"
                 android:fontFamily="@font/poppins_medium"
                 android:textSize="15sp"
-                android:textColor="@color/text_gray" />
+                android:textColor="@color/text_primary" />
 
             <androidx.appcompat.widget.SwitchCompat
                 android:id="@+id/customPasswordSwitch"
@@ -120,7 +120,7 @@
                 android:text="Use biometric unlock"
                 android:fontFamily="@font/poppins_medium"
                 android:textSize="15sp"
-                android:textColor="@color/text_gray" />
+                android:textColor="@color/text_primary" />
 
             <androidx.appcompat.widget.SwitchCompat
                 android:id="@+id/biometricSwitch"
@@ -139,7 +139,7 @@
             android:text="No password required. You can set one later in Settings."
             android:fontFamily="@font/poppins_regular"
             android:textSize="13sp"
-            android:textColor="@color/lock_subtitle_gray"
+            android:textColor="@color/pqe_neutral_text"
             app:layout_constraintTop_toBottomOf="@id/biometricToggleContainer"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintEnd_toEndOf="parent" />
@@ -170,8 +170,8 @@
                     android:layout_height="wrap_content"
                     android:hint="Password"
                     android:inputType="textPassword"
-                    android:textColorHint="@color/lock_password_hint"
-                    android:textColor="#FFFFFF"
+                    android:textColorHint="@color/pqe_neutral_text"
+                    android:textColor="@color/text_primary"
                     android:fontFamily="@font/poppins_medium"
                     android:textSize="16sp"
                     android:background="@android:color/transparent"
@@ -209,8 +209,8 @@
                     android:layout_height="wrap_content"
                     android:hint="Confirm Password"
                     android:inputType="textPassword"
-                    android:textColorHint="@color/lock_password_hint"
-                    android:textColor="#FFFFFF"
+                    android:textColorHint="@color/pqe_neutral_text"
+                    android:textColor="@color/text_primary"
                     android:fontFamily="@font/poppins_medium"
                     android:textSize="16sp"
                     android:background="@android:color/transparent"
@@ -252,7 +252,7 @@
                 android:text="Min 9 characters. Must include at least 1 uppercase, 1 lowercase, 1 number, and 1 special character (!@#$%^&amp;*). No sequential numbers (123) or repeated characters (aaaa)."
                 android:fontFamily="@font/poppins_regular"
                 android:textSize="13sp"
-                android:textColor="@color/lock_subtitle_gray" />
+                android:textColor="@color/pqe_neutral_text" />
 
         </LinearLayout>
 
