@@ -25,6 +25,7 @@ class LibraryActivity : BaseActivity() {
     private val timer = Handler(Looper.getMainLooper())
     private val timeout = Runnable { revoke() }
     private var session: EncryptedLibrary? = null
+    private var hasOlderItems = false
     private var player: LibraryViewer? = null
     private var work: Job? = null
     private var owner: ByteArray? = null
@@ -111,6 +112,7 @@ class LibraryActivity : BaseActivity() {
         timer.removeCallbacks(timeout)
         session?.close()
         session = null
+        hasOlderItems = false
         work?.cancel()
         work = null
         player?.close()
@@ -238,8 +240,7 @@ class LibraryActivity : BaseActivity() {
                     check(valid() && !recording)
                     session = opened
                     opened = null
-                    val items = withContext(Dispatchers.IO) { checkNotNull(session).entries() }
-                    show(items)
+                    refreshLibrary(checkNotNull(session))
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) {
                     if (valid()) {
@@ -259,9 +260,7 @@ class LibraryActivity : BaseActivity() {
         work = lifecycleScope.launch {
             try {
                 val message = withContext(Dispatchers.IO) { task(library) }
-                val items = withContext(Dispatchers.IO) { library.entries() }
-                library.checkSession()
-                show(items,message)
+                refreshLibrary(library,message)
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
                 if (session === library) {
@@ -270,6 +269,25 @@ class LibraryActivity : BaseActivity() {
                 }
             }
         }
+    }
+
+    private suspend fun refreshLibrary(library: EncryptedLibrary, note: String = "") {
+        val (items, available) = withContext(Dispatchers.IO) {
+            val entries = library.entries()
+            val older = try {
+                LibrarySources(applicationContext,library).hasUncopiedOriginals(entries)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The separate chat database may be unavailable. Keep the local library usable.
+                false
+            }
+            entries to older
+        }
+        library.checkSession()
+        if (session !== library) return
+        hasOlderItems = available
+        show(items,note)
     }
 
     private fun Design.vaultPanel() = column().apply {
@@ -369,7 +387,7 @@ class LibraryActivity : BaseActivity() {
         })
         filter("All")
         body.line(action("Copy from chats") { chat(0,items) },24)
-        body.line(action("Copy from Original Vault") { original(items) })
+        if (hasOlderItems) body.line(action("Import older items") { original(items) })
     }
 
     private fun choose(item: VaultFile?, media: Boolean = false) {
@@ -410,9 +428,9 @@ class LibraryActivity : BaseActivity() {
     }
 
     private fun original(items: List<VaultFile>): Unit = with(ui) {
-        val body = page(this@LibraryActivity,"Original Vault")
+        val body = page(this@LibraryActivity,"Import older items")
         body.line(text("Copy available items into this library. Originals stay in place."))
-        val pin = if (VaultManager.isPinSet(ctx)) secretInput("Original Vault PIN",true)
+        val pin = if (VaultManager.isPinSet(ctx)) secretInput("Previous Vault PIN",true)
             .also { fields.add(it); body.line(it) } else null
         body.line(action("Copy available items",true) {
             val value = pin?.text?.toString().orEmpty()

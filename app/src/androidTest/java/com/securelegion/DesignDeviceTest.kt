@@ -14,6 +14,11 @@ import androidx.core.view.descendants
 import androidx.lifecycle.Lifecycle
 import androidx.room.withTransaction
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.ViewMatchers.isEnabled
+import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.securelegion.crypto.*
@@ -27,6 +32,7 @@ import com.securelegion.utils.SupportChatRepository
 import com.securelegion.views.EncryptionBadge
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.hamcrest.CoreMatchers.not
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -62,6 +68,19 @@ class DesignDeviceTest {
         onActivity { assertTrue(name,it.window.decorView.isShown) }
     }
 
+    @Test fun premiumOpensOnlySecureVault() {
+        freshAccount()
+        ActivityScenario.launch(PremiumActivity::class.java).use { screen ->
+            screen.onActivity {
+                val labels = (it.window.decorView as ViewGroup).descendants
+                    .filterIsInstance<TextView>().map { view -> view.text.toString() }
+                assertEquals(listOf("Secure Vault"),labels.filter { text -> text.contains("Vault") }.toList())
+            }
+            onView(withText("Secure Vault")).perform(click())
+            onView(withText("Create Vault")).check(matches(not(isEnabled())))
+        }
+    }
+
     @Test fun copiesAndExpiry() = runBlocking {
         val keys = freshAccount()
         val db = SecureLegionDatabase.getInstance(app,keys.getDatabasePassphrase())
@@ -94,12 +113,17 @@ class DesignDeviceTest {
             dao.deleteMessageById(saved.id)
             assertTrue(runCatching { source.copyChat(choice) }.isFailure)
             val original = VaultItem("one","image",encoded,createdAtMs=42L)
-            db.vaultItemDao().insert(original)
+            assertFalse(source.hasUncopiedOriginals(library.entries()))
             db.vaultItemDao().insert(original.copy(id="two",data=null))
+            assertFalse(source.hasUncopiedOriginals(library.entries()))
+            db.vaultItemDao().insert(original)
+            assertTrue(source.hasUncopiedOriginals(library.entries()))
             val pin = (1000+SecureRandom().nextInt(8999)).toString()
             assertTrue(VaultManager.setPin(app,pin))
             assertTrue(runCatching { source.copyOriginal("") }.isFailure)
+            assertTrue(source.hasUncopiedOriginals(library.entries()))
             assertTrue(source.copyOriginal(pin).startsWith("1 copied, 0 already present, 1 skipped"))
+            assertFalse(source.hasUncopiedOriginals(library.entries()))
             assertTrue(source.copyOriginal(pin).startsWith("0 copied, 1 already present, 1 skipped"))
             assertEquals(2,db.vaultItemDao().count())
             assertEquals(2,library.entries().size)

@@ -84,12 +84,6 @@ class PremiumActivity : BaseActivity() {
                     setColorFilter(Color.WHITE)
                     setPadding(d(8),d(8),d(8),d(8))
                 })
-            body.line(text("Original Vault",15,true,highlight).apply {
-                gravity = Gravity.CENTER
-                minHeight = d(48)
-                isFocusable = true
-                setOnClickListener { startActivity(Intent(ctx,VaultActivity::class.java)) }
-            },18)
         }
     }
 

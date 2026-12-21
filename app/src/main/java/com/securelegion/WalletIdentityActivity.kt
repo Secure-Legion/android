@@ -40,13 +40,11 @@ class WalletIdentityActivity : AppCompatActivity() {
         private var cachedExpiryMs: Long = 0L
         private var cachedSettingsHash: String = ""
         private var cachedDecryptCount: Int = 0
-        private var cachedFriendRequestOnion: String? = null
         private var cachedPinRotationTimestamp: Long = Long.MIN_VALUE
     }
 
     private lateinit var profilePhotoAvatar: com.securelegion.views.AvatarView
     private var currentQrBitmap: Bitmap? = null
-    private var currentFriendRequestOnion: String? = null
     private var countdownTimer: CountDownTimer? = null
 
     // Image picker launchers
@@ -117,7 +115,7 @@ class WalletIdentityActivity : AppCompatActivity() {
         // Share button — directly share the QR code via Android's share sheet.
         // (Intermediate QR-or-manual sheet removed; manual text sharing is deprecated.)
         findViewById<View>(R.id.shareProfileQr).setOnClickListener {
-            shareQrCode(currentQrBitmap, currentFriendRequestOnion ?: "")
+            shareQrCode(currentQrBitmap)
         }
 
         loadUsername()
@@ -148,7 +146,6 @@ class WalletIdentityActivity : AppCompatActivity() {
                 (drawable as? android.graphics.drawable.BitmapDrawable)?.isFilterBitmap = false
             }
             currentQrBitmap = cachedQrBitmap
-            currentFriendRequestOnion = cachedFriendRequestOnion
         }
 
         // Check freshness in background (KeyManager calls may touch JNI)
@@ -196,7 +193,6 @@ class WalletIdentityActivity : AppCompatActivity() {
         val expiryMs: Long,
         val settingsHash: String,
         val decryptCount: Int,
-        val friendRequestOnion: String?,
         val pinRotationTimestamp: Long
     )
 
@@ -264,7 +260,6 @@ class WalletIdentityActivity : AppCompatActivity() {
                     expiryMs = expiryMs,
                     settingsHash = settingsHash,
                     decryptCount = decryptCount,
-                    friendRequestOnion = friendRequestOnion,
                     pinRotationTimestamp = rotationTimestamp
                 )
             }
@@ -275,11 +270,9 @@ class WalletIdentityActivity : AppCompatActivity() {
                 cachedExpiryMs = result.expiryMs
                 cachedSettingsHash = result.settingsHash
                 cachedDecryptCount = result.decryptCount
-                cachedFriendRequestOnion = result.friendRequestOnion
                 cachedPinRotationTimestamp = result.pinRotationTimestamp
 
                 currentQrBitmap = result.bitmap
-                currentFriendRequestOnion = result.friendRequestOnion
                 result.bitmap?.let { bmp ->
                     findViewById<ImageView>(R.id.qrCodeImage).apply {
                         setImageBitmap(bmp)
@@ -436,7 +429,7 @@ class WalletIdentityActivity : AppCompatActivity() {
         }
     }
 
-    private fun shareQrCode(bitmap: Bitmap?, cid: String) {
+    private fun shareQrCode(bitmap: Bitmap?) {
         if (bitmap == null) {
             ThemedToast.show(this, "Failed to generate QR code")
             return
@@ -462,7 +455,7 @@ class WalletIdentityActivity : AppCompatActivity() {
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "image/png"
                 putExtra(Intent.EXTRA_STREAM, contentUri)
-                putExtra(Intent.EXTRA_TEXT, "Add me on Secure!\nFriend Request Address: $cid")
+                putExtra(Intent.EXTRA_TEXT, getString(R.string.friend_invite_qr_caption))
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
 

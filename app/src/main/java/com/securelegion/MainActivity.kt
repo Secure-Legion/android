@@ -1835,7 +1835,7 @@ class MainActivity : BaseActivity() {
     private fun shareInviteQrCode() {
         lifecycleScope.launch {
             try {
-                val result = withContext(Dispatchers.Default) {
+                val bitmap = withContext(Dispatchers.Default) {
                     val keyManager = KeyManager.getInstance(this@MainActivity)
                     val friendRequestOnion = keyManager.getFriendRequestOnion() ?: return@withContext null
                     val pin = keyManager.getContactPin() ?: ""
@@ -1870,7 +1870,7 @@ class MainActivity : BaseActivity() {
                         append("@tok$inviteToken")
                     }
 
-                    val bitmap = com.securelegion.utils.BrandedQrGenerator.generate(
+                    com.securelegion.utils.BrandedQrGenerator.generate(
                         this@MainActivity,
                         com.securelegion.utils.BrandedQrGenerator.QrOptions(
                             content = qrContent,
@@ -1878,19 +1878,15 @@ class MainActivity : BaseActivity() {
                             showLogo = false,
                             mintText = mintText,
                             expiryText = expiryText,
-                            showWebsite = true
+                            showWebsite = false
                         )
                     )
-                    Pair(bitmap, friendRequestOnion)
                 }
 
-                if (result?.first == null) {
+                if (bitmap == null) {
                     ThemedToast.show(this@MainActivity, "Failed to generate QR code")
                     return@launch
                 }
-
-                val bitmap = result.first!!
-                val friendRequestOnion = result.second
 
                 // Save bitmap to cache and share
                 val cachePath = java.io.File(cacheDir, "images")
@@ -1907,7 +1903,7 @@ class MainActivity : BaseActivity() {
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "image/png"
                     putExtra(Intent.EXTRA_STREAM, contentUri)
-                    putExtra(Intent.EXTRA_TEXT, "Add me on Secure!\nFriend Request Address: $friendRequestOnion")
+                    putExtra(Intent.EXTRA_TEXT, getString(R.string.friend_invite_qr_caption))
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 startActivity(Intent.createChooser(shareIntent, "Share Invite QR Code"))

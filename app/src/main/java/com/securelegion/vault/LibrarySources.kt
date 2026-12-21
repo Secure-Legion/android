@@ -57,6 +57,17 @@ internal class LibrarySources(private val context: Context, private val library:
         } finally { bytes.fill(0) }
     }
 
+    private fun originalSource(id: String) = "original/" + id
+
+    suspend fun hasUncopiedOriginals(items: List<VaultFile>): Boolean {
+        library.checkSession()
+        val ids = db.vaultItemDao().importCandidateIds()
+        library.checkSession()
+        if (ids.isEmpty()) return false
+        val copied = items.mapTo(HashSet()) { it.origin }
+        return ids.any { library.originToken(originalSource(it)) !in copied }
+    }
+
     suspend fun copyOriginal(pin: String): String {
         check(VaultManager.verifyPin(context,pin))
         val items = db.vaultItemDao().fetchAll()
@@ -66,7 +77,7 @@ internal class LibrarySources(private val context: Context, private val library:
             library.checkSession()
             try {
                 val data = checkNotNull(item.data)
-                val token = "original/" + item.id
+                val token = originalSource(item.id)
                 val result = if (item.type == "file") {
                     val file = File(data).canonicalFile
                     require(listOf(context.filesDir,context.cacheDir).any { file.startsWith(it.canonicalFile) })

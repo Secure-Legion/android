@@ -79,7 +79,7 @@ internal class EncryptedLibrary(
             checkSession()
             val max = limit(mime)
             require(expected == -1L || expected in 1..max)
-            val token = if (origin.isBlank()) "" else LibraryCrypto.hex(LibraryCrypto.hash(contextBytes(origin)))
+            val token = originToken(origin)
             if (token.isNotEmpty() && entries().any { it.origin == token }) return@withLock null
             val id = UUID.randomUUID()
             val stage = File(dir,".part-$id")
@@ -142,7 +142,9 @@ internal class EncryptedLibrary(
             }
         }
 
-    private fun contextBytes(value: String) = binding + value.toByteArray()
+    fun originToken(origin: String) =
+        if (origin.isBlank()) "" else LibraryCrypto.hex(LibraryCrypto.hash(binding + origin.toByteArray()))
+
     private fun visit(folder: File, item: VaultFile, start: Long, count: Long,
                       consume: (ByteArray, Int, Int) -> Unit) {
         checkSession()
