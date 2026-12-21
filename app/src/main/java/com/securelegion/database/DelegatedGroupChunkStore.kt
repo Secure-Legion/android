@@ -68,7 +68,13 @@ internal class DelegatedGroupChunkStore(private val database: SecureLegionDataba
                     "VALUES (?,?,?,?,?)",
                     arrayOf(id, frame.chunkIndex, plaintext, digest, wireDigest))
             }
-            val complete = assemble(db, id, frame)
+            // A later chunk may arrive first on a different Tor circuit.
+            // Persist verified gaps. Only a complete set goes to strict assembly.
+            val received = db.query(SimpleSQLiteQuery(
+                "SELECT count(*) FROM delegated_group_inbox_chunks WHERE transfer_id=?",
+                arrayOf(id))).use { it.moveToFirst(); it.getInt(0) }
+            require(received in 1..frame.chunkCount)
+            val complete = if (received == frame.chunkCount) assemble(db, id, frame) else null
             db.setTransactionSuccessful()
             return complete
         } catch (error: Exception) {

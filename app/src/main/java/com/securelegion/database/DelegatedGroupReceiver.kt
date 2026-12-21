@@ -20,17 +20,22 @@ internal class DelegatedGroupReceiver(private val database: SecureLegionDatabase
 
     fun replyEndpoint(frame: DeviceGroupFrame, account: ByteArray,
                       identity: LocalDeviceIdentity,
-                      nowMs: Long = System.currentTimeMillis()): String {
+                      nowMs: Long = System.currentTimeMillis(),
+                      expectedReceipt: ByteArray? = null): String {
         val db = database.openHelper.writableDatabase
         db.beginTransaction()
         try {
             val peer = trust.authorizeInTransaction(db, frame, account,
                 identity.deviceId, nowMs)
-            if (cached(db, chunks.transferId(frame, identity.deviceId), frame,
-                    account, identity, nowMs) == null)
+            val saved = cached(db, chunks.transferId(frame, identity.deviceId), frame,
+                account, identity, nowMs)
+            if (expectedReceipt != null) {
+                require(saved != null && saved.contentEquals(expectedReceipt))
+            } else if (saved == null) {
                 requireCurrentMember(db, hex(frame.groupId), account,
                     frame.senderAccount, nowMs,
                     allowHistorical = frame.kind == DeviceGroupFrame.Kind.PROOF_RESPONSE)
+            }
             db.setTransactionSuccessful()
             return peer.onion
         } finally { db.endTransaction() }
@@ -159,7 +164,8 @@ internal class DelegatedGroupReceiver(private val database: SecureLegionDatabase
                 }
                 val ack = DeviceGroupFrame.committedAck(
                     DeviceGroupFrame.parse(complete.firstWire), account, identity,
-                    ownRoster, accountStored = soleInstallation,
+                    ownRoster, accountStored = soleInstallation &&
+                        rosters.isLocalAuthorized(account, identity.deviceId, 0x06, nowMs),
                     nowMs = nowMs).wire
                 for ((limit, scoped) in listOf(1024 to true, 8192 to false)) {
                     val clause = if (scoped) " WHERE sender_account=?" else ""
@@ -237,11 +243,14 @@ internal class DelegatedGroupReceiver(private val database: SecureLegionDatabase
         require(row[0] == identity.deviceId && row[1] == hex(frame.groupId) &&
             row[2] == hex(frame.senderAccount) && row[3] == frame.senderDeviceId &&
             (row[4] as ByteArray).contentEquals(frame.bundleHash) &&
-            row[5] == frame.bundleLength && row[6] == frame.chunkCount &&
-            rosters.isLocalAuthorized(account, identity.deviceId, 0x04, nowMs))
+            row[5] == frame.bundleLength && row[6] == frame.chunkCount)
         val ack = DeviceGroupFrame.parse(row[7] as ByteArray)
+        // Verify the exact saved receipt. Derive the mask from the frame kind
+        // and check it against the CURRENT local roster before using it.
+        val required = ack.requiredCapabilities
         require(ack.acknowledges(frame) && ack.senderAccount.contentEquals(account) &&
-            ack.verify(identity.signingPublicKey, 0x04, ack.createdAtMs))
+            rosters.isLocalAuthorized(account, identity.deviceId, required, nowMs) &&
+            ack.verify(identity.signingPublicKey, required, nowMs))
         return ack.wire
     }
 

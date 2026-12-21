@@ -284,7 +284,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
                                     }
                                 }
                                 0xA5 -> exchange.acceptAcknowledgment(frame, account)
-                                DeviceGroupFrame.TYPE -> handleGroupFrame(frame, account,
+                                DeviceGroupFrame.TYPE -> handleGroupFrame(groupWriters, frame, account,
                                     identity, roster, delegatedReceiver, delegatedDelivery,
                                     database)
                                 0xB6, 0xB7 -> {
@@ -623,7 +623,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
                 val frame = RustBridge.pollDeviceOnionFrame()
                 if (frame != null && frame.isNotEmpty() &&
                     frame[0].toInt() and 255 == DeviceGroupFrame.TYPE)
-                    try { handleGroupFrame(frame, account, identity, roster,
+                    try { handleGroupFrame(groupWriters, frame, account, identity, roster,
                         receiver, delivery, database) }
                     catch (error: Exception) {
                         Log.w(TAG, "Group frame rejected: ${error.message}")
@@ -657,7 +657,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
         }
     }
 
-    private fun handleGroupFrame(wire: ByteArray, account: ByteArray,
+    private fun handleGroupFrame(writers: GroupPacketWriters, wire: ByteArray, account: ByteArray,
                                  identity: LocalDeviceIdentity,
                                  roster: DeviceRosterStore,
                                  receiver: DelegatedGroupReceiver,
@@ -695,10 +695,32 @@ internal class DeviceRosterRuntime(private val context: Context) {
                 })
             })
         result.ack?.let { ack ->
-            if (SessionManager.isUnlocked(context) &&
-                roster.isLocalAuthorized(account, identity.deviceId, 0x04)) {
-                val onion = receiver.replyEndpoint(incoming, account, identity)
-                RustBridge.sendDeviceOnionFrame(onion, ack)
+            writers.reply {
+                val receipt = DeviceGroupFrame.parse(ack)
+                repeat(2) { attempt ->
+                    if (attempt > 0) delay(1500)
+                    if (!SessionManager.isUnlocked(context) || !networkReady() ||
+                        !directArti && TorService.getTransportGate()?.isOpenNow() != true ||
+                        !roster.isLocalAuthorized(account, identity.deviceId, receipt.requiredCapabilities))
+                        return@reply
+                    val onion = receiver.replyEndpoint(incoming, account, identity,
+                        expectedReceipt = ack)
+                    if (!kotlin.coroutines.coroutineContext.isActive ||
+                        !SessionManager.isUnlocked(context)) return@reply
+                    if (RustBridge.sendDeviceOnionFrame(onion, ack)) {
+                        if (receipt.kind == DeviceGroupFrame.Kind.ACCOUNT_STORAGE_ACK &&
+                            kotlin.coroutines.coroutineContext.isActive &&
+                            SessionManager.isUnlocked(context)) {
+                            // Skip only this exact redundant account-reply task.
+                            // Never mark a group message delivered on socket success.
+                            val id = com.securelegion.database.DelegatedGroupChunkStore(database)
+                                .transferId(incoming, identity.deviceId)
+                            com.securelegion.database.DelegatedGroupAccountAck(database)
+                                .markSent(id, identity.deviceId, ack)
+                        }
+                        return@reply
+                    }
+                }
             }
         }
     }
@@ -712,16 +734,26 @@ internal class DeviceRosterRuntime(private val context: Context) {
         if (!roster.isLocalAuthorized(account, identity.deviceId, 0x04, nowMs)) return
         if (nowMs >= nextAccountAckScanMs) {
             nextAccountAckScanMs = nowMs + 10_000L
-            try {
-                val catchup = com.securelegion.database.DelegatedGroupAccountAck(database)
-                for (ack in catchup.due(account, identity, nowMs)) {
-                    if (!SessionManager.isUnlocked(context) ||
-                        !roster.isLocalAuthorized(account, identity.deviceId, 0x06)) break
-                    if (RustBridge.sendDeviceOnionFrame(ack.onion, ack.wire))
-                        catchup.markSent(ack.id, nowMs)
-                }
-            } catch (error: Exception) {
-                Log.w(TAG, "Group account ACK deferred: ${error.message}")
+            writers.promote {
+                try {
+                    val catchup = com.securelegion.database.DelegatedGroupAccountAck(database)
+                    // Resolve again after each potentially slow network write.
+                    val attempted = HashSet<String>()
+                    repeat(4) {
+                        if (!isActive || !SessionManager.isUnlocked(context) || !networkReady() ||
+                            !directArti && TorService.getTransportGate()?.isOpenNow() != true ||
+                            !roster.isLocalAuthorized(account, identity.deviceId, 0x06))
+                            return@promote
+                        val ack = catchup.due(account, identity)
+                            .firstOrNull { attempted.add(it.id) } ?: return@promote
+                        if (isActive && SessionManager.isUnlocked(context) &&
+                            RustBridge.sendDeviceOnionFrame(ack.onion, ack.wire) &&
+                            isActive && SessionManager.isUnlocked(context))
+                            catchup.markSent(ack.id, identity.deviceId, ack.wire)
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) { Log.w(TAG, "Group account ACK deferred") }
             }
         }
         for (intent in messages.due(account, identity.deviceId, nowMs).take(4))

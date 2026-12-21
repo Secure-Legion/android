@@ -17,6 +17,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.sqlite.db.SimpleSQLiteQuery
 import com.securelegion.crypto.KeyManager
 import com.securelegion.database.SecureLegionDatabase
 import com.securelegion.database.DelegatedGroupStateStore
@@ -198,6 +199,9 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
             applySlideInTransition(R.anim.slide_in_right, R.anim.slide_out_left)
         }
 
+        if (packageName == "com.securelegion.fdroid.pqtest") {
+            syncIcon.setOnLongClickListener { showDeliveryCounts(); true }
+        }
         syncIcon.setOnClickListener {
             val currentGroupId = groupId
             if (currentGroupId == null) return@setOnClickListener
@@ -330,6 +334,74 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
     private var loadingOlder = false
     private var readJob: kotlinx.coroutines.Job? = null
 
+    /** Resolve only the same signing identity. A linked device may have its
+     * authenticated contact copy without a normal contacts row. */
+    private fun linkedNames(db: SecureLegionDatabase, keys: List<String>): Map<String, String> {
+        if (keys.isEmpty()) return emptyMap()
+        val sql = db.openHelper.readableDatabase
+        if (!sql.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='linked_chat_contacts'")
+                .use { it.moveToFirst() }) return emptyMap()
+        val result = mutableMapOf<String, String>()
+        for (batch in keys.distinct().chunked(100)) {
+            val markers = batch.joinToString(",") { "?" }
+            sql.query(SimpleSQLiteQuery(
+                "SELECT account_ed,display_name FROM linked_chat_contacts WHERE blocked=0 " +
+                "AND account_ed IN ($markers)", batch.toTypedArray())).use { cursor ->
+                while (cursor.moveToNext()) result[cursor.getString(0)] = cursor.getString(1)
+            }
+        }
+        return result
+    }
+
+    private fun signingKey(hex: String): String {
+        require(hex.matches(Regex("[0-9a-fA-F]{64}")))
+        return android.util.Base64.encodeToString(
+            hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray(), android.util.Base64.NO_WRAP)
+    }
+
+    private fun showDeliveryCounts() {
+        val id = groupId ?: return
+        if (packageName != "com.securelegion.fdroid.pqtest") return
+        val limit = historyLimit
+        val indexHint = historyIndex
+        lifecycleScope.launch {
+            val counts = withContext(Dispatchers.IO) {
+                runCatching {
+                    val mgr = KeyManager.getInstance(this@GroupChatActivity)
+                    val db = SecureLegionDatabase.getInstance(this@GroupChatActivity, mgr.getDatabasePassphrase())
+                    if (!DelegatedGroupStateStore(db).isAdopted(id)) return@runCatching "Legacy group"
+                    val sql = db.openHelper.readableDatabase
+                    fun n(statement: String) = sql.query(SimpleSQLiteQuery(statement, arrayOf(id))).use {
+                        if (it.moveToFirst()) it.getInt(0) else 0
+                    }
+                    val rows = DelegatedGroupStateStore(db).display(id, mgr.getSigningPublicKey(),
+                        limit = limit, index = indexHint, checkActive = { ensureActive() }).messages
+                    listOf(
+                        "Stored sends and replies" to n("SELECT count(*) FROM crdt_op_log WHERE groupId=? AND opType='MsgAdd'"),
+                        "Current history page" to rows.size,
+                        "Unsigned drafts" to n("SELECT count(*) FROM delegated_group_message_outbox WHERE group_id=?"),
+                        "Waiting for first receipt on page" to rows.count { it.deliveryStatus == "Pending" },
+                        "Signed batches waiting" to n("SELECT count(*) FROM delegated_group_delivery_batches WHERE group_id=?"),
+                        "Partial history batches" to n("SELECT count(*) FROM delegated_group_delivery_batches WHERE group_id=? AND final_batch=0"),
+                        "Incomplete incoming bundles" to n("SELECT count(*) FROM delegated_group_inbox WHERE group_id=?"),
+                        "Stored incoming receipts" to n("SELECT count(*) FROM delegated_group_inbound_receipts WHERE group_id=?"),
+                        "Awaiting account reply or promotion" to n("SELECT count(*) FROM delegated_group_inbound_receipts WHERE group_id=? AND account_ack_sent_at_ms=0"),
+                        "Devices with receipt progress" to n("SELECT count(*) FROM delegated_group_delivery_progress WHERE group_id=?")
+                    ).joinToString("\n") { (label, value) -> "$label  $value" }
+                }.getOrDefault("Delivery counts unavailable")
+            }
+            if (isFinishing || isDestroyed || groupId != id || limit != historyLimit ||
+                !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@launch
+            val page = messageAdapter.currentList
+            val unknown = page.count { !it.isSentByMe && it.senderName == getString(R.string.group_member_unknown) }
+            val waiting = page.count { it.isSentByMe && it.awaitingReceipt }
+            android.app.AlertDialog.Builder(this@GroupChatActivity)
+                .setTitle("Group delivery · PQ Test")
+                .setMessage("$counts\nWaiting in view  $waiting\nUnnamed incoming rows  $unknown")
+                .setPositiveButton(android.R.string.ok, null).show()
+        }
+    }
+
     private fun loadMessages() {
         val currentGroupId = groupId ?: return
         val revision = ++loadRevision
@@ -374,6 +446,9 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                         val ownHex = account.joinToString("") {
                             "%02x".format(it.toInt() and 255)
                         }
+                        val linked = linkedNames(db, (0 until members.length()).map {
+                            signingKey(members.getJSONObject(it).getString("pubkey_hex"))
+                        })
                         val names = HashMap<String, String>()
                         val photos = HashMap<String, String?>()
                         var ownId: String? = null
@@ -384,13 +459,12 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                             if (pubkey == ownHex) ownId = id
                             val peer = db.groupPeerDao().getByGroupAndPubkey(
                                 currentGroupId, pubkey)
-                            require(pubkey.matches(Regex("[0-9a-fA-F]{64}")))
-                            val key = android.util.Base64.encodeToString(
-                                pubkey.chunked(2).map { it.toInt(16).toByte() }.toByteArray(),
-                                android.util.Base64.NO_WRAP)
+                            val key = signingKey(pubkey)
                             val contact = db.contactDao().getContactByPublicKey(key)
-                            names[id] = GroupReceiptRules.displayName(id, pubkey, fallback,
-                                contact?.nickname, contact?.displayName, peer?.displayName)
+                                ?: db.contactDao().getContactByPublicKey(key.trimEnd('='))
+                            names[id] = if (contact?.isBlocked == true) fallback else
+                                GroupReceiptRules.displayName(id, pubkey, fallback,
+                                    contact?.nickname, contact?.displayName, linked[key], peer?.displayName)
                             photos[id] = peer?.profilePictureBase64 ?: contact?.profilePictureBase64
                         }
                         myPubkeyHex = ownHex
@@ -456,6 +530,9 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                     myDeviceIdHex = myEntry?.deviceIdHex
 
                     // Build deviceIdHex → displayName and deviceIdHex → profilePhoto maps
+                    val linked = linkedNames(db, members.mapNotNull {
+                        runCatching { signingKey(it.pubkeyHex) }.getOrNull()
+                    })
                     val nameMap = mutableMapOf<String, String>()
                     val photoMap = mutableMapOf<String, String?>()
                     for (member in members) {
@@ -468,9 +545,10 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                             )
                             val contact = db.contactDao().getContactByPublicKey(pubkeyB64)
                             val groupPeer = db.groupPeerDao().getByGroupAndPubkey(currentGroupId, member.pubkeyHex)
-                            val displayName = GroupReceiptRules.displayName(
-                                member.deviceIdHex, member.pubkeyHex, fallback,
-                                contact?.nickname, contact?.displayName, groupPeer?.displayName)
+                            val displayName = if (contact?.isBlocked == true) fallback else
+                                GroupReceiptRules.displayName(member.deviceIdHex,
+                                    member.pubkeyHex, fallback, contact?.nickname,
+                                    contact?.displayName, linked[pubkeyB64], groupPeer?.displayName)
                             nameMap[member.deviceIdHex] = displayName
                             // Photo priority: group peer photo > contact photo > null
                             photoMap[member.deviceIdHex] = groupPeer?.profilePictureBase64

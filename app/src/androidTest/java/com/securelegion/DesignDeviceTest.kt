@@ -70,6 +70,43 @@ class DesignDeviceTest {
         onActivity { assertTrue(name,it.window.decorView.isShown) }
     }
 
+    @Test fun offlineGroupSyncLongPressShowsOnlyCounts() {
+        val keys = freshAccount()
+        val account = keys.getSigningPublicKey()
+        val db = SecureLegionDatabase.getInstance(app, keys.getDatabasePassphrase())
+        val group = LocalDeviceIdentity.loadOrCreate(app).use { device ->
+            com.securelegion.sync.DeviceRosterAuthority(com.securelegion.database.DeviceRosterStore(db))
+                .ensurePrimaryRoster(keys, device, "Offline fixture")
+            val id = com.securelegion.database.DelegatedGroupStateStore(db)
+                .createGroup("Private name", account, device)
+            val outbox = com.securelegion.database.DelegatedGroupMessageOutbox(db)
+            val draft = outbox.enqueue(id, account, device.deviceId, "Private contents")
+            outbox.convert(draft.id, account, device)
+            id
+        }
+        val launch = Intent(app, GroupChatActivity::class.java)
+            .putExtra(GroupChatActivity.EXTRA_GROUP_ID, group).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<GroupChatActivity>(launch).use { scenario ->
+            scenario.onActivity { assertTrue(it.findViewById<View>(R.id.syncIcon).performLongClick()) }
+            val deadline = SystemClock.elapsedRealtime() + 15_000
+            var counts: String? = null
+            while (counts == null && SystemClock.elapsedRealtime() < deadline) {
+                scenario.onActivity {
+                    counts = WindowInspector.getGlobalWindowViews().asSequence()
+                        .mapNotNull { root -> root.findViewById<TextView>(android.R.id.message) }
+                        .firstOrNull { message -> message.isShown }?.text?.toString()
+                }
+                if (counts == null) SystemClock.sleep(100)
+            }
+            val lines = checkNotNull(counts).lines()
+            assertTrue("Stored sends and replies  1" in lines)
+            assertTrue("Current history page  1" in lines)
+            assertTrue("Waiting in view  0" in lines)
+            assertTrue(lines.all { it.matches(Regex("[A-Za-z ]+  [0-9]+")) })
+            onView(withText(android.R.string.ok)).perform(click())
+        }
+    }
+
     @Test fun offlineGroupHistoryAndScroll() {
         val reopen = InstrumentationRegistry.getArguments().getString("reopenFixture") == "true"
         val keys = if (reopen) {

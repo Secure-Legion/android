@@ -35,13 +35,15 @@ internal class DeviceGroupFrame private constructor(
     val carriesData: Boolean get() = kind != Kind.DEVICE_STORAGE_ACK &&
         kind != Kind.ACCOUNT_STORAGE_ACK
     val isAcknowledgment: Boolean get() = !carriesData
+    // Account storage promises require SYNC in addition to GROUPS.
+    val requiredCapabilities: Int get() = if (kind == Kind.ACCOUNT_STORAGE_ACK) 0x06 else 0x04
+    fun permits(capabilities: Int) = capabilities and requiredCapabilities == requiredCapabilities
     val expectedPlaintextLength: Int get() = minOf(CHUNK_BYTES,
         bundleLength - chunkIndex * CHUNK_BYTES)
 
     fun verify(signingKey: ByteArray, capabilities: Int,
                nowMs: Long = System.currentTimeMillis()): Boolean {
-        if (signingKey.size != 32 || capabilities and 0x04 == 0 ||
-            kind == Kind.ACCOUNT_STORAGE_ACK && capabilities and 0x02 == 0 ||
+        if (signingKey.size != 32 || !permits(capabilities) ||
             createdAtMs > nowMs + 5 * 60_000L) return false
         return RustBridge.verifySignature(SIGNATURE_DOMAIN +
             wire.copyOfRange(0, wire.size - SIGNATURE_BYTES),

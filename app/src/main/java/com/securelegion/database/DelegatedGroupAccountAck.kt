@@ -65,11 +65,13 @@ internal class DelegatedGroupAccountAck(private val database: SecureLegionDataba
         return result
     }
 
-    fun markSent(id: String, nowMs: Long = System.currentTimeMillis()) {
+    /** A slow write can finish after a queued receipt has been replaced. */
+    fun markSent(id: String, localDevice: String, wire: ByteArray,
+                 nowMs: Long = System.currentTimeMillis()) {
         database.openHelper.writableDatabase.execSQL("UPDATE " +
             "delegated_group_inbound_receipts SET account_ack_sent_at_ms=? " +
-            "WHERE id=? AND account_ack_sent_at_ms=0",
-            arrayOf(nowMs, id))
+            "WHERE id=? AND local_device=? AND ack=? AND account_ack_sent_at_ms=0",
+            arrayOf<Any>(nowMs, id, localDevice, wire))
     }
 
     private fun allInstallationsHaveHistory(db: SupportSQLiteDatabase,

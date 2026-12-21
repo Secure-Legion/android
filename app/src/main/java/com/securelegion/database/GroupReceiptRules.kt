@@ -19,7 +19,8 @@ internal object GroupReceiptRules {
 
     fun displayName(id: String, key: String, fallback: String, vararg choices: String?): String =
         choices.asSequence().filterNotNull().map { it.trim() }.firstOrNull { label ->
-            label.isNotBlank() && listOf(id, key, id.take(8), key.take(8)).none {
+            label.isNotBlank() && !label.equals(fallback, true) &&
+                !label.equals("Unknown", true) && listOf(id, key, id.take(8), key.take(8)).none {
                 label.equals(it, ignoreCase = true)
             }
         } ?: fallback

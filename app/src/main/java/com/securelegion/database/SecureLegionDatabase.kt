@@ -1363,7 +1363,7 @@ abstract class SecureLegionDatabase : RoomDatabase() {
         }
 
         /** Room owns the roster entities; these bounded protocol queues are managed by SQL. */
-        private fun createDeviceSyncTables(db: SupportSQLiteDatabase) {
+        internal fun createDeviceSyncTables(db: SupportSQLiteDatabase) {
             val statements = arrayOf(
                 "CREATE TABLE IF NOT EXISTS device_roster_notifications (account_ed TEXT NOT NULL, peer_device_id TEXT NOT NULL, onion TEXT NOT NULL, signing_key BLOB NOT NULL, roster_hash BLOB NOT NULL, next_try_at_ms INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account_ed,peer_device_id))",
                 "CREATE TABLE IF NOT EXISTS device_roster_contact_bootstrap (owner_account TEXT NOT NULL,contact_account TEXT NOT NULL,onion TEXT NOT NULL,roster_hash BLOB NOT NULL,next_try_at_ms INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,acked INTEGER NOT NULL DEFAULT 0,ack_peer_device_id TEXT,PRIMARY KEY(owner_account,contact_account))",

@@ -86,6 +86,10 @@ class GroupDeliveryRegressionTest {
         val fallback = "Group member"
         assertEquals(fallback, GroupReceiptRules.displayName(id, key, fallback, null,
             "  ", id.take(8), key, key.take(8), id.uppercase()))
+        assertEquals("Taylor", GroupReceiptRules.displayName(id, key, fallback,
+            null, "Group member", "Taylor", "Other"))
+        assertEquals("Morgan", GroupReceiptRules.displayName(id, key, fallback,
+            "Unknown", id.take(8), "Morgan"))
         assertEquals("Kim", GroupReceiptRules.displayName(id, key, fallback, "", " Kim ", "Sam"))
     }
 
@@ -110,5 +114,45 @@ class GroupDeliveryRegressionTest {
         } finally {
             writers.stop()
         }
+    }
+
+    @Test fun receiptWorkersRemainAvailableWhenDataAndAccountWorkAreBlocked() = runBlocking {
+        val writers = GroupPacketWriters(this)
+        val held = CompletableDeferred<Unit>()
+        val received = CompletableDeferred<Unit>()
+        val promoted = CompletableDeferred<Unit>()
+        try {
+            repeat(4) { i -> assertTrue(writers.offer("device$i") { held.await() }) }
+            writers.promote { promoted.complete(Unit); held.await() }
+            withTimeout(2000) { promoted.await() }
+            assertTrue(writers.reply { held.await() })
+            assertTrue(writers.reply { held.await() })
+            assertTrue(writers.reply { received.complete(Unit) })
+            withTimeout(2000) { received.await() }
+        } finally {
+            writers.stop()
+        }
+        assertFalse(writers.reply { fail("session closed") })
+    }
+
+    @Test fun fullReplyQueueStopsWithoutRunningStaleWork() = runBlocking {
+        val writers = GroupPacketWriters(this)
+        val held = CompletableDeferred<Unit>()
+        val started = List(3) { CompletableDeferred<Unit>() }
+        val finished = AtomicInteger()
+        val stale = AtomicInteger()
+        try {
+            for (ready in started) assertTrue(writers.reply {
+                ready.complete(Unit)
+                try { held.await() } finally { finished.incrementAndGet() }
+            })
+            withTimeout(2_000) { started.forEach { it.await() } }
+            repeat(16) { assertTrue(writers.reply { stale.incrementAndGet() }) }
+            assertFalse(writers.reply { stale.incrementAndGet() })
+        } finally {
+            writers.stop()
+        }
+        assertEquals(3, finished.get())
+        assertEquals(0, stale.get())
     }
 }

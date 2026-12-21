@@ -61,6 +61,21 @@ class DeviceGroupFrameTest {
         }
     }
 
+    @Test fun cachedReceiptUsesExactlyTheCapabilitiesOfItsKind() {
+        val device = DeviceGroupFrame.parse(ack())
+        val account = DeviceGroupFrame.parse(ack().apply {
+            this[6] = DeviceGroupFrame.Kind.ACCOUNT_STORAGE_ACK.code.toByte()
+        })
+        assertEquals(4, device.requiredCapabilities)
+        assertEquals(6, account.requiredCapabilities)
+        for (granted in 0..7) {
+            assertEquals(granted in setOf(4,5,6,7), device.permits(granted))
+            assertEquals(granted in setOf(6,7), account.permits(granted))
+        }
+        assertEquals(false, account.permits(4)) // the old replay call rejected every account ACK
+        assertEquals(true, account.permits(account.requiredCapabilities))
+    }
+
     private fun ack() = ByteArray(DeviceGroupFrame.HEADER_BYTES + 1 +
         DeviceGroupFrame.SIGNATURE_BYTES).apply {
         this[0] = DeviceGroupFrame.TYPE.toByte()
