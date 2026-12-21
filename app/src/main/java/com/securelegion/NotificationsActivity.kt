@@ -1,5 +1,6 @@
 package com.securelegion
 
+import com.securelegion.design.SettingsPage
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -36,11 +37,14 @@ class NotificationsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_notifications)
-
-        toggleNotifications = findViewById(R.id.toggleNotifications)
-        toggleMessageContent = findViewById(R.id.toggleMessageContent)
-        toggleSound = findViewById(R.id.toggleSound)
+        val page = SettingsPage(this, "Notifications", R.drawable.ic_notification_bell)
+        page.heading("Message alerts")
+        toggleNotifications = page.toggle(R.id.toggleNotifications, R.drawable.ic_bell,
+            "Enable Notifications", "Show alerts for new messages")
+        toggleMessageContent = page.toggle(R.id.toggleMessageContent, R.drawable.ic_nav_chat,
+            "Show Message Content", "Include message text in notifications")
+        toggleSound = page.toggle(R.id.toggleSound, R.drawable.ic_speaker,
+            "Notification Sound", "Play a sound when a message arrives")
 
         setupBackButton()
         loadSettings()

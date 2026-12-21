@@ -17,33 +17,32 @@ import kotlinx.coroutines.*
 
 internal class SecurityRows(private val owner: SecurityModeActivity) {
     private val style = Design(owner)
-    private val change = owner.findViewById<View>(R.id.devicePasswordItem)
-    private val host = change.parent as LinearLayout
-    private val prefs = owner.getSharedPreferences("security_prefs",Context.MODE_PRIVATE)
-    private val password = SwitchCompat(owner)
-    private val privacy = SwitchCompat(owner)
+    private val prefs = owner.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
     private val keys = KeyManager.getInstance(owner)
+    private val password: SwitchCompat
+    private val change: LinearLayout
 
     init {
-        fun insert(label: String, note: String, toggle: SwitchCompat, index: Int) = with(style) {
-            val row = row().apply {
-                background = shape(panel,18,0x447A899A)
-                setPadding(d(18),d(16),d(12),d(16))
-                flex(column().apply {
-                    line(text(label,16,true),0)
-                    if (note.isNotEmpty()) line(text(note,13,false,muted),5)
-                })
-                toggle.contentDescription = label
-                toggle.minHeight = d(48)
-                toggle.isSaveEnabled = false
-                addView(toggle)
-                setOnClickListener { toggle.performClick() }
-            }
-            host.addView(row,index,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin = d(12) })
-        }
-        insert("Password Lock","",password,0)
-        insert("Screen Privacy","Block screenshots and sharing of chats. Vault and recent apps stay protected.",privacy,
-            host.indexOfChild(owner.findViewById(R.id.autoLockItem)))
+        val page = SettingsPage(owner, "Security", 0, design = style)
+        password = style.settingSwitch(View.NO_ID)
+        page.item(View.NO_ID, R.drawable.ic_settings_key, "Password Lock", toggle = password)
+            .setOnClickListener { password.performClick() }
+        change = page.item(R.id.devicePasswordItem, R.drawable.ic_settings_key,
+            "Change Password", labelId = R.id.devicePasswordLabel)
+        page.toggle(R.id.biometricSwitch, R.drawable.ic_settings_fingerprint, "Biometric Unlock",
+            rowId = R.id.biometricItem)
+        page.toggle(R.id.autoWipeSwitch, R.drawable.ic_warning, "Wipe on 10 failed logins",
+            "Includes local Vault files", R.id.autoWipeItem)
+        val privacy = style.settingSwitch(View.NO_ID)
+        page.item(View.NO_ID, R.drawable.ic_settings_privacy, "Screen Privacy",
+            "Block screenshots and sharing of chats. Vault and recent apps stay protected.", privacy)
+            .setOnClickListener { if (privacy.isEnabled) privacy.performClick() }
+        page.item(R.id.autoLockItem, R.drawable.ic_timer, "Auto-Lock", noteId = R.id.autoLockStatus)
+        page.item(R.id.duressPinItem, R.drawable.ic_settings_duress, "Duress PIN")
+        page.item(R.id.messageEncryptionItem, R.drawable.ic_lock, owner.getString(R.string.pqe_title),
+            "Check encryption by contact", labelId = R.id.messageEncryptionLabel)
+        page.item(R.id.qrSettingsItem, R.drawable.ic_qr_code, "QR code settings",
+            "Expiry time and scan limit")
         privacy.isChecked = prefs.getBoolean(AppGuard.SCREEN_PRIVACY,true)
         if (android.os.Build.VERSION.SDK_INT < 33) {
             privacy.isChecked = true

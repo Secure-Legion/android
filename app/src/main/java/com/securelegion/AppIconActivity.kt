@@ -44,7 +44,7 @@ class AppIconActivity : BaseActivity() {
         super.onCreate(state)
         if (BuildConfig.APPLICATION_ID != "com.securelegion.fdroid.pqtest") { finish(); return }
         with(Design(this)) {
-            val body = page(this@AppIconActivity,"App icon and name")
+            val (body, _) = section(this@AppIconActivity, "App icon and name", R.drawable.ic_phone_device)
             var active = LauncherIcon.selected(ctx)
             var choice = active || (intent.getBooleanExtra("chooseCalculator",false) && Discreet.active(ctx))
             body.line(text("Choose a Home screen look",22,true))

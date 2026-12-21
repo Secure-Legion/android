@@ -296,7 +296,7 @@
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:layout_gravity="center"
-                android:src="@drawable/ic_advanced_security"
+                android:src="@drawable/ic_settings_security"
                 app:tint="@color/settings_icon_tint" />
 
         </FrameLayout>
@@ -353,7 +353,7 @@
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:layout_gravity="center"
-                android:src="@drawable/ic_tor"
+                android:src="@drawable/ic_settings_network"
                 app:tint="@color/settings_icon_tint" />
 
         </FrameLayout>
@@ -468,7 +468,7 @@
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:layout_gravity="center"
-                android:src="@drawable/ic_laptop"
+                android:src="@drawable/ic_settings_devices"
                 app:tint="@color/settings_icon_tint" />
 
         </FrameLayout>
@@ -582,7 +582,7 @@
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:layout_gravity="center"
-                android:src="@android:drawable/ic_menu_manage"
+                android:src="@drawable/ic_settings_palette"
                 app:tint="@color/settings_icon_tint" />
 
         </FrameLayout>
@@ -696,7 +696,7 @@
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:layout_gravity="center"
-                android:src="@android:drawable/ic_menu_help"
+                android:src="@drawable/ic_settings_help"
                 app:tint="@color/settings_icon_tint" />
 
         </FrameLayout>
@@ -753,7 +753,7 @@
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:layout_gravity="center"
-                android:src="@drawable/ic_delete_account"
+                android:src="@drawable/ic_settings_trash"
                 app:tint="@color/settings_icon_tint" />
 
         </FrameLayout>

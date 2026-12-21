@@ -1,5 +1,6 @@
 package com.securelegion
 
+import com.securelegion.design.SettingsPage
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -90,12 +91,15 @@ class DuressPinActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_duress_pin)
-
-        // setupBottomNavigation() // REMOVED: This layout doesn't have bottom nav
-        setupBackButton()
-
-        wipePhoneSwitch = findViewById(R.id.wipePhoneSwitch)
+        val page = SettingsPage(this, "Duress PIN", R.drawable.ic_settings_duress,
+            "Choose 6 to 12 digits that differ from your unlock password.")
+        val fields = page.card()
+        page.field(fields, R.id.duressPinInput, "Emergency PIN", "Enter duress PIN", numeric = true)
+        page.field(fields, R.id.confirmDuressPinInput, "Confirm PIN", "Repeat duress PIN", numeric = true)
+        page.button(R.id.saveDuressPinButton, "Save Duress PIN", primary = true)
+        page.heading("Distress options")
+        wipePhoneSwitch = page.toggle(R.id.wipePhoneSwitch, R.drawable.ic_warning, "Wipe Phone",
+            "Erase Secure data on this phone when the duress PIN is entered", danger = true)
 
         loadSettings()
         setupSwitchListeners()
@@ -176,11 +180,6 @@ class DuressPinActivity : AppCompatActivity() {
         Log.i(TAG, "Duress PIN hash saved securely (Argon2id)")
     }
 
-    private fun setupBackButton() {
-        findViewById<View>(R.id.backButton).setOnClickListener {
-            finish()
-        }
-    }
 
     private fun setupBottomNavigation() {
         BottomNavigationHelper.setupBottomNavigation(this)

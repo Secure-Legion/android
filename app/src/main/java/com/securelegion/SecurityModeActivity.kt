@@ -22,7 +22,6 @@ class SecurityModeActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_security_mode)
 
         biometricHelper = BiometricAuthHelper(this)
 

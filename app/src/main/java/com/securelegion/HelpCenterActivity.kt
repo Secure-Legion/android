@@ -1,5 +1,7 @@
 package com.securelegion
 
+import com.securelegion.design.SettingsPage
+import com.securelegion.design.line
 import android.os.Bundle
 import android.view.View
 import android.widget.TextView
@@ -9,10 +11,27 @@ import com.securelegion.utils.ThemedToast
 class HelpCenterActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_help_center)
-
-        findViewById<View>(R.id.backButton).setOnClickListener {
-            finish()
+        val page = SettingsPage(this, "Help Center", R.drawable.ic_settings_help)
+        with(page.design) {
+            fun topic(symbol: Int, title: String, bodyId: Int) {
+                val panel = page.card()
+                panel.line(text(title, 18, true).apply {
+                    isAccessibilityHeading = true
+                    setCompoundDrawablesRelativeWithIntrinsicBounds(symbol, 0, 0, 0)
+                    compoundDrawableTintList = android.content.res.ColorStateList.valueOf(highlight)
+                    compoundDrawablePadding = d(10)
+                }, 0)
+                panel.line(text("", 14, false, muted).apply {
+                    id = bodyId
+                    setLineSpacing(d(3).toFloat(), 1f)
+                })
+            }
+            topic(R.drawable.ic_tor_signal_2, "Connection Issues", R.id.connectionIssuesBody)
+            topic(R.drawable.ic_tor_signal_full, "Bootstrap & Circuit Status", R.id.bootstrapBody)
+            topic(R.drawable.ic_onion, "Tor Network Nodes", R.id.torNodesBody)
+            page.heading("Need more help?")
+            page.body.line(text("Visit securelegion.org/help in a browser.", 14, false, muted), 6)
+            page.button(R.id.startHelpChatButton, "Start a Help Chat")
         }
 
         setHtml(R.id.connectionIssuesBody, """
@@ -20,7 +39,7 @@ class HelpCenterActivity : BaseActivity() {
             &#8226; <b>Green (Connected)</b><br/>Your connection is active and working normally.<br/><br/>
             &#8226; <b>Yellow (Connecting)</b><br/>The app is still establishing a connection. Wait a moment for it to finish.<br/><br/>
             &#8226; <b>Red (Disconnected)</b><br/>The connection has failed or dropped.<br/><br/>
-            Tap the pill (or go to Settings &gt; Network) to open the Network screen, then toggle the network off and back on to restart the connection.
+            Tap Connect on the Messages screen to reconnect, or open Settings &gt; Network to check the tunnel.
         """.trimIndent())
 
         setHtml(R.id.bootstrapBody, """

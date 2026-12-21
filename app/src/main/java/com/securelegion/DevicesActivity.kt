@@ -1,5 +1,10 @@
 package com.securelegion
 
+import com.securelegion.design.SettingsPage
+import com.securelegion.design.badge
+import com.securelegion.design.line
+import com.securelegion.design.flex
+import com.securelegion.design.Design
 import android.app.AlertDialog
 import android.app.Activity
 import android.content.Intent
@@ -64,7 +69,29 @@ class DevicesActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_devices)
+        val page = SettingsPage(this, "Devices", R.drawable.ic_settings_devices,
+            "Scan the QR code on another device to link it to your account.")
+        with(page.design) {
+            page.button(R.id.linkDeviceButton, "Link Desktop Device", primary = true)
+            page.heading("This device")
+            val local = page.card()
+            local.line(row().apply {
+                addView(badge(R.drawable.ic_phone_device), d(42), d(42))
+                flex(column().apply {
+                    line(text("", 17, true).apply { id = R.id.deviceName }, 0)
+                    line(text("", 14, false, muted).apply { id = R.id.deviceSubtitle }, 3)
+                }, 12)
+            }, 0)
+            page.heading("Linked devices")
+            page.body.line(text("", 14, false, muted).apply { id = R.id.noOtherDevicesText }, 6)
+            page.body.line(column().apply { id = R.id.otherDevicesContainer }, 0)
+            page.button(R.id.terminateSessionsRow, "Terminate all other sessions", danger = true)
+                .visibility = View.GONE
+            page.heading("Transfer history")
+            page.body.line(text("Use the same Wi-Fi network on both devices.", 14, false, muted), 6)
+            page.button(R.id.copyHistoryButton, "Copy history over Wi-Fi")
+            page.button(R.id.receiveHistoryButton, "Receive history over Wi-Fi")
+        }
         findViewById<View>(R.id.backButton).setOnClickListener { finish() }
         findViewById<TextView>(R.id.deviceName).text = Build.MODEL ?: "Android"
         findViewById<TextView>(R.id.deviceSubtitle).text = "Secure Android ${Build.VERSION.RELEASE}"
@@ -258,25 +285,30 @@ class DevicesActivity : BaseActivity() {
             val others = result?.devices?.filter { !it.isSelf }.orEmpty()
             val container = findViewById<LinearLayout>(R.id.otherDevicesContainer)
             container.removeAllViews()
-            for (device in others) {
-                val row = TextView(this@DevicesActivity).apply {
-                    text = "${device.displayName}\nAuthorized device · ${device.deviceId.take(10)}…"
-                    setTextColor(android.graphics.Color.WHITE)
-                    textSize = 15f
-                    setPadding(16.dp, 12.dp, 16.dp, 12.dp)
-                    setBackgroundResource(R.drawable.device_card_bg)
+            with(Design(this@DevicesActivity)) {
+                for (device in others) {
+                    container.line(row().apply {
+                        background = shape(panel, 20)
+                        setPadding(d(16), d(14), d(16), d(14))
+                        addView(badge(R.drawable.ic_laptop), d(40), d(40))
+                        flex(column().apply {
+                            line(text(device.displayName, 16, true), 0)
+                            line(text("Authorized device · ${device.deviceId.take(10)}…", 13, false, muted), 3)
+                        }, 12)
+                    }, 10)
                 }
-                container.addView(row, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = 8.dp })
             }
             findViewById<TextView>(R.id.noOtherDevicesText).text = when {
                 result == null -> "No signed device roster is available yet."
                 others.isEmpty() -> "No other devices are currently authorized."
                 else -> "${others.size} other authorized ${if (others.size == 1) "device" else "devices"}."
             }
-            findViewById<View>(R.id.terminateSessionsRow).isEnabled = !busy && others.isNotEmpty() &&
-                result?.primaryId == result?.devices?.firstOrNull { it.isSelf }?.deviceId
+            findViewById<View>(R.id.terminateSessionsRow).apply {
+                isEnabled = !busy && others.isNotEmpty() &&
+                    result?.primaryId == result?.devices?.firstOrNull { it.isSelf }?.deviceId
+                visibility = if (others.isEmpty()) View.GONE else View.VISIBLE
+                alpha = if (isEnabled) 1f else 0.55f
+            }
         }
     }
 

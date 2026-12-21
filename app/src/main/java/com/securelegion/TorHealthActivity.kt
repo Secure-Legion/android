@@ -1,5 +1,10 @@
 package com.securelegion
 
+import com.securelegion.design.SettingsPage
+import com.securelegion.design.Design
+import com.securelegion.design.line
+import com.securelegion.design.flex
+import com.securelegion.design.warning
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -42,6 +47,7 @@ class TorHealthActivity : AppCompatActivity() {
         private const val UPDATE_INTERVAL_MS = 2000L
     }
 
+    private val style by lazy { Design(this) }
     private lateinit var networkStatusIndicator: View
     private lateinit var networkStatusText: TextView
     private lateinit var networkBootstrapText: TextView
@@ -64,7 +70,37 @@ class TorHealthActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_tor_health)
+        val page = SettingsPage(this, "Secure Network", R.drawable.ic_settings_network, design = style)
+        with(style) {
+            page.toggle(R.id.networkToggle, R.drawable.ic_tor, "Tunnel", "Connect Secure through Tor")
+            val status = page.card()
+            fun metric(label: String, valueId: Int, first: Boolean = false) {
+                val stacked = resources.configuration.fontScale > 1.25f ||
+                    resources.configuration.screenWidthDp < 355
+                val pair = if (stacked) column() else row()
+                val name = row().apply {
+                    if (first) addView(View(ctx).apply {
+                        id = R.id.networkStatusIndicator
+                        setBackgroundResource(R.drawable.status_offline_indicator)
+                    }, d(10), d(10))
+                    flex(text(label, 14, false, muted), if (first) 8 else 18)
+                }
+                if (stacked) pair.line(name, 0) else pair.flex(name)
+                pair.addView(text("—", 15, true, muted).apply {
+                    id = valueId
+                    if (stacked) setPadding(d(18), 0, 0, 0)
+                })
+                status.line(pair, if (first) 0 else 10)
+            }
+            metric("Status", R.id.networkStatusText, first = true)
+            metric("Bootstrap", R.id.networkBootstrapText)
+            metric("Circuit", R.id.networkCircuitText)
+            page.heading("Current route")
+            page.body.line(column().apply { id = R.id.circuitRouteContainer }, 10)
+            page.button(R.id.newCircuitButton, "New Circuit", primary = true)
+            page.item(R.id.resetTorStateButton, R.drawable.ic_refresh, "Reset Tor State",
+                "Use if a new circuit doesn't resolve connection issues")
+        }
 
         networkStatusIndicator = findViewById(R.id.networkStatusIndicator)
         networkStatusText = findViewById(R.id.networkStatusText)
@@ -227,7 +263,7 @@ class TorHealthActivity : AppCompatActivity() {
             if (userDisabled) {
                 networkStatusIndicator.setBackgroundResource(R.drawable.status_offline_indicator)
                 networkStatusText.text = "Off"
-                networkStatusText.setTextColor(0xFFAAAAAA.toInt())
+                networkStatusText.setTextColor(style.muted)
                 networkBootstrapText.text = "—"
                 networkCircuitText.text = "—"
                 // When the user opted out of Tor we don't report circuit info — hops reflect
@@ -258,24 +294,24 @@ class TorHealthActivity : AppCompatActivity() {
             // is lagging when the "Connected" indicator disagrees with perceived reachability.
             networkBootstrapText.text = "$bootstrapPercent%"
             networkBootstrapText.setTextColor(
-                if (bootstrapPercent >= 100) 0xFF00CC66.toInt() else 0xFFFFAA00.toInt()
+                if (bootstrapPercent >= 100) getColor(R.color.pqe_verified_text) else getColor(R.color.pqe_unknown_text)
             )
             networkCircuitText.text = if (circuitsEstablished == 1) "Established" else "Pending"
             networkCircuitText.setTextColor(
-                if (circuitsEstablished == 1) 0xFF00CC66.toInt() else 0xFFFFAA00.toInt()
+                if (circuitsEstablished == 1) getColor(R.color.pqe_verified_text) else getColor(R.color.pqe_unknown_text)
             )
             when {
                 !hasInternet -> {
                     networkStatusText.text = "Offline"
-                    networkStatusText.setTextColor(0xFFFF6666.toInt())
+                    networkStatusText.setTextColor(style.warning)
                 }
                 isLive -> {
                     networkStatusText.text = "Connected"
-                    networkStatusText.setTextColor(0xFF00CC66.toInt())
+                    networkStatusText.setTextColor(getColor(R.color.pqe_verified_text))
                 }
                 else -> {
                     networkStatusText.text = "Connecting"
-                    networkStatusText.setTextColor(0xFFFFAA00.toInt())
+                    networkStatusText.setTextColor(getColor(R.color.pqe_unknown_text))
                 }
             }
 
@@ -367,6 +403,8 @@ class TorHealthActivity : AppCompatActivity() {
     private fun makeHopCard(role: String, location: String, secondary: String?, fingerprint: String): View {
         val inflater = LayoutInflater.from(this)
         val card = inflater.inflate(R.layout.item_tor_hop_card, circuitRouteContainer, false) as ViewGroup
+        card.background = style.shape(style.panel, 20)
+        card.findViewById<TextView>(R.id.hopLocation).setTextColor(style.highlight)
         card.findViewById<TextView>(R.id.hopRole).text = role
         card.findViewById<TextView>(R.id.hopLocation).text = location
         val secondaryView = card.findViewById<TextView>(R.id.hopSecondary)
@@ -377,8 +415,7 @@ class TorHealthActivity : AppCompatActivity() {
             secondaryView.visibility = View.GONE
         }
         card.findViewById<TextView>(R.id.hopFingerprint).text = fingerprint
-        card.isClickable = true
-        card.isFocusable = true
+        card.isFocusable = fingerprint != "—"
         return card
     }
 
@@ -396,7 +433,10 @@ class TorHealthActivity : AppCompatActivity() {
     ) {
         val sheet = GlassBottomSheetDialog(this)
         val view = layoutInflater.inflate(R.layout.bottom_sheet_hop_detail, null)
-        sheet.setContentView(view)
+        view.background = style.shape(style.canvas, 28)
+        view.findViewById<View>(R.id.hopDetailCard).background = style.shape(style.panel, 20)
+        view.findViewById<View>(R.id.hopDetailClose).background = style.shape(style.panel, 24)
+        sheet.setContentView(android.widget.ScrollView(this).apply { addView(view) })
 
         sheet.window?.setBackgroundDrawableResource(android.R.color.transparent)
         sheet.window?.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)

@@ -291,6 +291,109 @@ class DesignDeviceTest {
         }
     }
 
+    @Test fun settingsSubpages() {
+        freshAccount()
+        val prefs = app.getSharedPreferences("app_settings", 0)
+        val args = InstrumentationRegistry.getArguments()
+        val palette = args.getString("palette") ?: "gray"
+        prefs.edit().putString("secure_palette", palette).commit()
+        instrumentation.runOnMainSync {
+            com.securelegion.design.DisplayMode.select(prefs, args.getString("display") ?: "dark")
+        }
+        fun <T : Activity> screen(type: Class<T>, vararg controls: Int, check: (T) -> Unit = {}) {
+            ActivityScenario.launch(type).use { scenario ->
+                if (type == MessageEncryptionActivity::class.java) {
+                    val end = SystemClock.elapsedRealtime() + 10000
+                    var ready = false
+                    while (!ready && SystemClock.elapsedRealtime() < end) {
+                        scenario.onActivity { a ->
+                            ready = (a.window.decorView as ViewGroup).descendants.filterIsInstance<TextView>()
+                                .any { it.text.toString() == a.getString(R.string.pqe_direct) }
+                        }
+                        if (!ready) SystemClock.sleep(80)
+                    }
+                    assertTrue("Direct chat summary did not load", ready)
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    val style = com.securelegion.design.Design(activity)
+                    assertEquals(palette, style.palette)
+                    assertEquals(args.getString("display") != "light", style.dark)
+                    val back = activity.findViewById<View>(R.id.backButton)
+                    assertTrue(type.simpleName, back.isShown && back.isClickable)
+                    assertTrue(type.simpleName, back.height >= style.d(48))
+                    for (id in controls) {
+                        val view = activity.findViewById<View>(id)
+                        assertTrue("${type.simpleName} / ${app.resources.getResourceEntryName(id)} ${view.width}x${view.height}",
+                            view.isShown && view.width > 0 && view.height >= style.d(48))
+                    }
+                    check(activity)
+                }
+            }
+        }
+        screen(SettingsActivity::class.java, R.id.securityModeItem, R.id.torHealthItem, R.id.devicesItem,
+            R.id.notificationsItem, R.id.appearanceItem, R.id.helpItem, R.id.aboutItem, R.id.wipeAccountButton) {
+            val search = (it.window.decorView as ViewGroup).descendants.filterIsInstance<android.widget.EditText>().first()
+            assertTrue(search.height >= com.securelegion.design.Design(it).d(48))
+            search.setText("Network")
+            assertTrue(it.findViewById<View>(R.id.torHealthItem).isShown)
+            assertFalse(it.findViewById<View>(R.id.notificationsItem).isShown)
+            search.text.clear()
+            assertTrue(it.findViewById<View>(R.id.notificationsItem).isShown)
+        }
+        screen(SecurityModeActivity::class.java, R.id.autoWipeSwitch, R.id.autoLockItem,
+            R.id.duressPinItem, R.id.messageEncryptionItem, R.id.qrSettingsItem) {
+            assertFalse(it.findViewById<View>(R.id.devicePasswordItem).isShown)
+            assertEquals("5 minutes", it.findViewById<TextView>(R.id.autoLockStatus).text)
+        }
+        screen(DevicePasswordActivity::class.java, R.id.newPasswordInput, R.id.confirmPasswordInput,
+            R.id.changePasswordButton) {
+            assertNull(it.findViewById<View>(R.id.currentPasswordInput))
+            assertNull(it.findViewById<View>(R.id.removePasswordButton))
+        }
+        screen(DuressPinActivity::class.java, R.id.duressPinInput, R.id.confirmDuressPinInput,
+            R.id.saveDuressPinButton, R.id.wipePhoneSwitch)
+        screen(MessageEncryptionActivity::class.java, R.id.refreshEncryption, R.id.sessionReport)
+        screen(TorHealthActivity::class.java, R.id.networkToggle, R.id.newCircuitButton, R.id.resetTorStateButton) {
+            assertEquals(3, it.findViewById<ViewGroup>(R.id.circuitRouteContainer).childCount)
+        }
+        screen(DevicesActivity::class.java, R.id.linkDeviceButton, R.id.copyHistoryButton, R.id.receiveHistoryButton)
+        screen(AppearanceActivity::class.java, R.id.chatPreview)
+        screen(AppIconActivity::class.java)
+        screen(HelpActivity::class.java, R.id.chatSupportItem, R.id.helpCenterItem, R.id.exportLogsItem)
+        screen(HelpCenterActivity::class.java, R.id.startHelpChatButton)
+        screen(PrivacyPolicyActivity::class.java)
+        screen(TermsOfServiceActivity::class.java)
+        screen(WipeAccountActivity::class.java, R.id.wipeConfirmInput, R.id.wipeAccountButton) {
+            assertNull(it.findViewById<View>(R.id.wipePasswordInput))
+        }
+        screen(NotificationsActivity::class.java, R.id.toggleNotifications, R.id.toggleMessageContent, R.id.toggleSound) {
+            val sound = it.findViewById<android.widget.CompoundButton>(R.id.toggleSound)
+            val old = sound.isChecked
+            sound.performClick()
+            assertEquals(!old, app.getSharedPreferences("notifications_prefs", 0).getBoolean("sound_enabled", old))
+            sound.performClick()
+        }
+        screen(AutoLockActivity::class.java, R.id.timer30Seconds, R.id.timer5Minutes, R.id.timerNever) {
+            val timer = it.findViewById<android.widget.RadioGroup>(R.id.autoLockTimerGroup)
+            assertEquals(R.id.timer5Minutes, timer.checkedRadioButtonId)
+            it.findViewById<View>(R.id.timer15Minutes).performClick()
+            assertEquals(AutoLockActivity.TIMEOUT_15_MINUTES, app.getSharedPreferences("security", 0)
+                .getLong(AutoLockActivity.PREF_AUTO_LOCK_TIMEOUT, 0))
+        }
+    }
+
+    @Test fun protectedWipeRequiresPassword() {
+        val keys = freshAccount()
+        check(keys.rewrapSeed(checkNotNull(keys.getSystemPassword()), java.util.UUID.randomUUID().toString(), true))
+        ActivityScenario.launch(WipeAccountActivity::class.java).use { screen ->
+            screen.onActivity {
+                assertTrue(it.findViewById<View>(R.id.wipePasswordInput).isShown)
+                assertTrue(it.findViewById<View>(R.id.wipeConfirmInput).isShown)
+            }
+        }
+    }
+
     @Test fun passwordRemoval() {
         val keys = freshAccount()
         app.getSharedPreferences("security_prefs",0).edit().putBoolean("auto_wipe_enabled",false).commit()
@@ -300,6 +403,14 @@ class DesignDeviceTest {
         fun controls() = WindowInspector.getGlobalWindowViews().filterIsInstance<ViewGroup>()
             .flatMap { it.descendants.toList() }.filterIsInstance<TextView>().filter { it.isShown }
         ActivityScenario.launch(SecurityModeActivity::class.java).use { a ->
+            // Keep the parent activity alive, as closing the whole task locks a protected account.
+            a.onActivity { it.findViewById<View>(R.id.devicePasswordItem).performClick() }
+            onView(androidx.test.espresso.matcher.ViewMatchers.withId(R.id.currentPasswordInput))
+                .check(matches(androidx.test.espresso.matcher.ViewMatchers.isDisplayed()))
+            onView(androidx.test.espresso.matcher.ViewMatchers.withId(R.id.removePasswordButton))
+                .check(matches(isEnabled()))
+            androidx.test.espresso.Espresso.pressBack()
+            instrumentation.waitForIdleSync()
             fun button(text: String) = controls().first { it.text.toString() == text }
             fun toggle() { controls().first { it.contentDescription == "Password Lock" }.performClick() }
             a.onActivity { toggle() }

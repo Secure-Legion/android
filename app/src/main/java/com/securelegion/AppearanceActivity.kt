@@ -26,10 +26,10 @@ class AppearanceActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         chat = ChatAppearance.read(prefs)
         with(style) {
-            val body = page(this@AppearanceActivity, "Appearance")
+            val (body, _) = section(this@AppearanceActivity, "Appearance", R.drawable.ic_settings_palette)
             layoutInflater.inflate(R.layout.activity_appearance, body, true)
             val display = findViewById<LinearLayout>(R.id.displayOptions)
-            display.line(text("Display mode", 16, true), 0)
+            display.line(text("Display mode", 16, true), 16)
             display.line(choices(listOf("system" to "System", "light" to "Light", "dark" to "Dark"),
                 { DisplayMode.current(prefs) }, ::changeMode), 6)
             display.line(text("Color theme", 16, true), 14)

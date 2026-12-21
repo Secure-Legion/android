@@ -1,5 +1,8 @@
 package com.securelegion
 
+import com.securelegion.design.SettingsPage
+import com.securelegion.design.line
+import com.securelegion.design.warning
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
@@ -20,22 +23,21 @@ import kotlinx.coroutines.withContext
 class WipeAccountActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_wipe_account)
-
-        // setupBottomNavigation() // REMOVED: This layout doesn't have bottom nav
-
-        // Setup back button
-        findViewById<View>(R.id.backButton).setOnClickListener {
-            finish()
-        }
-
-        // Hide password input for passwordless accounts
+        val page = SettingsPage(this, "Delete Account", R.drawable.ic_settings_trash)
         val keyManager = KeyManager.getInstance(this)
         val isPasswordless = !keyManager.hasUserDefinedPassword()
-        val passwordInput = findViewById<EditText>(R.id.wipePasswordInput)
-        if (isPasswordless) {
-            passwordInput.visibility = View.GONE
+        with(page.design) {
+            val warningCard = page.card()
+            warningCard.line(text("Before you proceed", 18, true, warning), 0)
+            warningCard.line(text("This permanently erases your local messages, contacts, account keys and settings. Back up your recovery phrase or transfer your funds first.", 14, false, ink), 8)
         }
+        val fields = page.card()
+        val passwordInput = if (isPasswordless) null else
+            page.field(fields, R.id.wipePasswordInput, "Password", "Enter your password to confirm")
+        page.field(fields, R.id.wipeConfirmInput, "Type DELETE to confirm", "DELETE").apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        page.button(R.id.wipeAccountButton, "Wipe Account", danger = true)
 
         // Wipe Account button
         findViewById<View>(R.id.wipeAccountButton).setOnClickListener {
@@ -47,7 +49,7 @@ class WipeAccountActivity : AppCompatActivity() {
 
             // For accounts with passwords, verify it
             if (!isPasswordless) {
-                val password = passwordInput.text.toString()
+                val password = passwordInput?.text?.toString().orEmpty()
                 if (password.isEmpty()) {
                     return@setOnClickListener
                 }

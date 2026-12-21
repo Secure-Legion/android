@@ -39,11 +39,12 @@ class SettingsActivity : BaseActivity() {
             setTextColor(design.onContour)
             setHintTextColor(androidx.core.graphics.ColorUtils.setAlphaComponent(design.onContour,190))
             textSize = 15f
-            minHeight = design.d(48)
             isSingleLine = true
+            minimumHeight = design.d(48)
+            gravity = android.view.Gravity.CENTER_VERTICAL
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             setPadding(design.d(18),0,design.d(18),0)
-            setCompoundDrawablesRelativeWithIntrinsicBounds(android.R.drawable.ic_menu_search,0,0,0)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_search,0,0,0)
             compoundDrawablesRelative[0]?.mutate()?.setTint(design.onContour)
             compoundDrawablePadding = design.d(8)
         }
@@ -67,15 +68,30 @@ class SettingsActivity : BaseActivity() {
                 crown.setColorFilter(android.graphics.Color.BLACK)
                 crown.setPadding(d(9),d(9),d(9),d(9))
                 crown.layoutParams = crown.layoutParams.apply { width = d(42); height = d(42) }
-            } else if (row.id != R.id.wipeAccountButton) {
-                row.background = shape(panel,20)
+            } else {
+                val destructive = row.id == R.id.wipeAccountButton
+                val tint = if (destructive) warning else highlight
+                row.background = shape(if (destructive) canvas else panel,20)
+                row.children.filterIsInstance<TextView>().forEach {
+                    it.setTextColor(if (destructive) warning else ink)
+                    it.typeface = resources.getFont(R.font.space_grotesk_bold)
+                }
                 val frames = row.children.filterIsInstance<FrameLayout>().toList()
                 frames.firstOrNull()?.let { icon ->
-                    icon.background = shape(0x16777777,14)
+                    icon.background = shape(androidx.core.graphics.ColorUtils.setAlphaComponent(tint, 22),14)
                     icon.layoutParams = icon.layoutParams.apply { width = d(36); height = d(36) }
-                    (icon.getChildAt(0) as? ImageView)?.setColorFilter(highlight)
+                    (icon.getChildAt(0) as? ImageView)?.setColorFilter(tint)
                 }
-                if (frames.size > 1) frames.last().background = null
+                if (frames.size > 1) {
+                    val arrow = frames.last()
+                    arrow.background = null
+                    (arrow.getChildAt(0) as? ImageView)?.setColorFilter(if (destructive) warning else muted)
+                    if (row.id == R.id.appearanceItem && resources.configuration.fontScale <= 1.2f &&
+                        resources.configuration.screenWidthDp >= 355) {
+                        row.addView(text(design.palette.replaceFirstChar { it.uppercase() }, 14, false, muted),
+                            row.indexOfChild(arrow))
+                    }
+                }
             }
         }
         val empty = design.text("No matching settings",15,false,design.muted).apply { visibility = View.GONE }

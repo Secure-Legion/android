@@ -1,5 +1,6 @@
 package com.securelegion
 
+import com.securelegion.design.SettingsPage
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
@@ -21,7 +22,12 @@ import java.util.Locale
 class HelpActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_help)
+        val page = SettingsPage(this, "Help", R.drawable.ic_settings_help)
+        page.item(R.id.helpCenterItem, R.drawable.ic_about_info, "Help Center",
+            "Connection issues and Tor routes")
+        page.item(R.id.chatSupportItem, R.drawable.ic_nav_chat, "Chat Support", "Coming soon")
+        page.item(R.id.exportLogsItem, R.drawable.ic_paper_plane, "Export Debug Logs",
+            "Choose where to share a diagnostic file")
 
         findViewById<View>(R.id.backButton).setOnClickListener {
             finish()

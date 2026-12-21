@@ -3,7 +3,6 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@drawable/bottom_sheet_bg"
     android:orientation="vertical"
     android:paddingStart="20dp"
     android:paddingEnd="20dp"
@@ -29,15 +28,15 @@
 
         <FrameLayout
             android:id="@+id/hopDetailClose"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:background="@drawable/top_icon_bg"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:contentDescription="Close"
             android:clickable="true"
             android:focusable="true">
 
             <ImageView
-                android:layout_width="14dp"
-                android:layout_height="14dp"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
                 android:layout_gravity="center"
                 android:src="@android:drawable/ic_menu_close_clear_cancel"
                 app:tint="?attr/colorOnSurface" />
@@ -46,12 +45,12 @@
 
     </LinearLayout>
 
-    <!-- Grouped detail card — reuses the settings_box style so it flips with theme -->
+    <!-- Relay details -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:background="@drawable/settings_box_bg"
+        android:id="@+id/hopDetailCard"
         android:paddingStart="16dp"
         android:paddingEnd="16dp"
         android:paddingTop="14dp"
@@ -70,7 +69,7 @@
                 android:layout_height="wrap_content"
                 android:text="Relay Name"
                 android:textSize="13sp"
-                android:textColor="@color/text_muted"
+                android:textColor="@color/pqe_neutral_text"
                 android:fontFamily="@font/poppins_regular" />
 
             <TextView
@@ -105,7 +104,7 @@
                 android:layout_height="wrap_content"
                 android:text="IP Address"
                 android:textSize="13sp"
-                android:textColor="@color/text_muted"
+                android:textColor="@color/pqe_neutral_text"
                 android:fontFamily="@font/poppins_regular" />
 
             <TextView
@@ -140,7 +139,7 @@
                 android:layout_height="wrap_content"
                 android:text="Country"
                 android:textSize="13sp"
-                android:textColor="@color/text_muted"
+                android:textColor="@color/pqe_neutral_text"
                 android:fontFamily="@font/poppins_regular" />
 
             <TextView
@@ -175,7 +174,7 @@
                 android:layout_height="wrap_content"
                 android:text="Fingerprint"
                 android:textSize="13sp"
-                android:textColor="@color/text_muted"
+                android:textColor="@color/pqe_neutral_text"
                 android:fontFamily="@font/poppins_regular" />
 
             <TextView

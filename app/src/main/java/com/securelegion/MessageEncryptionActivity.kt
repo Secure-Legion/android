@@ -1,5 +1,7 @@
 package com.securelegion
 
+import com.securelegion.design.Design
+import com.securelegion.design.ContourPanel
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -17,12 +19,22 @@ import com.securelegion.database.dao.DirectStatus
 import com.securelegion.views.*
 
 class MessageEncryptionActivity : BaseActivity() {
+    private val style by lazy { Design(this) }
     private val report = ReportAdapter()
     private val observer = DirectSessionObserver(this, null, report::render)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_message_encryption)
+        findViewById<View>(R.id.header).background = ContourPanel(style, 30)
+        findViewById<android.widget.TextView>(R.id.reportTitle).setTextColor(style.onContour)
+        for (id in listOf(R.id.backButton, R.id.refreshEncryption)) {
+            findViewById<ImageView>(id).apply {
+                background = style.shape(0x22777777, 24)
+                imageTintList = android.content.res.ColorStateList.valueOf(style.onContour)
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+            }
+        }
         findViewById<View>(R.id.backButton).setOnClickListener { finish() }
         findViewById<View>(R.id.refreshEncryption).setOnClickListener { observer.retry() }
         findViewById<RecyclerView>(R.id.sessionReport).apply {
@@ -49,7 +61,7 @@ class MessageEncryptionActivity : BaseActivity() {
         val counts = LinearLayout(context).apply {
             orientation = if (vertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             setPadding(dp(6), dp(16), dp(6), dp(16))
-            background = rounded(getColor(R.color.card_bg))
+            background = style.shape(style.panel, 22)
         }
         fun count(number: Int, label: Int, status: DirectStatus) {
             val cell = column().apply {
@@ -84,7 +96,7 @@ class MessageEncryptionActivity : BaseActivity() {
     private fun LinearLayout.contactRow(item: DirectSession, expanded: Boolean, toggle: () -> Unit) {
         val card = column().apply {
             setPadding(dp(14), dp(16), dp(14), dp(16))
-            background = rounded(getColor(R.color.card_bg))
+            background = style.shape(style.panel, 22)
             isFocusable = true
             isScreenReaderFocusable = true
             setOnClickListener { toggle() }

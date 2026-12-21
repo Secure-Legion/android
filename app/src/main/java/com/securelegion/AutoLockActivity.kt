@@ -1,10 +1,10 @@
 package com.securelegion
 
+import com.securelegion.design.SettingsPage
+import com.securelegion.design.line
 import android.os.Bundle
-import android.view.View
 import android.widget.RadioButton
 import android.widget.RadioGroup
-import androidx.appcompat.app.AppCompatActivity
 
 /**
  * Activity for configuring auto-lock timer
@@ -29,18 +29,34 @@ class AutoLockActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_auto_lock)
-
-        setupClickListeners()
-        BottomNavigationHelper.setupBottomNavigation(this)
-
-        val timerGroup = findViewById<RadioGroup>(R.id.autoLockTimerGroup)
-        val timer30s = findViewById<RadioButton>(R.id.timer30Seconds)
-        val timer1m = findViewById<RadioButton>(R.id.timer1Minute)
-        val timer5m = findViewById<RadioButton>(R.id.timer5Minutes)
-        val timer15m = findViewById<RadioButton>(R.id.timer15Minutes)
-        val timer30m = findViewById<RadioButton>(R.id.timer30Minutes)
-        val timerNever = findViewById<RadioButton>(R.id.timerNever)
+        val page = SettingsPage(this, "Auto-Lock", R.drawable.ic_timer,
+            "Choose how long Secure waits to lock after your last interaction.")
+        val timerGroup = RadioGroup(this).apply { id = R.id.autoLockTimerGroup }
+        page.body.line(timerGroup, 6)
+        fun option(viewId: Int, label: String) = with(page.design) {
+            RadioButton(ctx).apply {
+                id = viewId
+                text = label
+                textSize = 16f
+                typeface = resources.getFont(R.font.space_grotesk_bold)
+                setTextColor(ink)
+                setPadding(d(12), d(12), d(12), d(12))
+                buttonDrawable = android.graphics.drawable.InsetDrawable(buttonDrawable, d(8), 0, 0, 0)
+                buttonTintList = android.content.res.ColorStateList.valueOf(highlight)
+                background = android.graphics.drawable.StateListDrawable().apply {
+                    addState(intArrayOf(android.R.attr.state_checked), shape(panel, 20, highlight))
+                    addState(intArrayOf(), shape(panel, 20))
+                }
+                minimumHeight = d(58)
+                timerGroup.addView(this, RadioGroup.LayoutParams(-1, -2).apply { topMargin = d(8) })
+            }
+        }
+        val timer30s = option(R.id.timer30Seconds, "30 seconds")
+        val timer1m = option(R.id.timer1Minute, "1 minute")
+        val timer5m = option(R.id.timer5Minutes, "5 minutes")
+        val timer15m = option(R.id.timer15Minutes, "15 minutes")
+        val timer30m = option(R.id.timer30Minutes, "30 minutes")
+        val timerNever = option(R.id.timerNever, "Never")
 
         // Load current setting
         val prefs = getSharedPreferences("security", MODE_PRIVATE)
@@ -92,13 +108,6 @@ class AutoLockActivity : BaseActivity() {
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                 finish()
             }, 500)
-        }
-    }
-
-    private fun setupClickListeners() {
-        // Back Button
-        findViewById<View>(R.id.backButton).setOnClickListener {
-            finish()
         }
     }
 }

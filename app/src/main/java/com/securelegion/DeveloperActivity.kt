@@ -1,5 +1,6 @@
 package com.securelegion
 
+import com.securelegion.design.SettingsPage
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
@@ -21,7 +22,11 @@ class DeveloperActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_developer)
+        val page = SettingsPage(this, "Developer", R.drawable.ic_settings_cog)
+        page.item(R.id.torHealthItem, R.drawable.ic_tor, "Tor Health")
+        page.item(R.id.callLogItem, R.drawable.ic_call_history, "Call Log")
+        page.item(R.id.systemLogItem, R.drawable.ic_folder, "System Log")
+        page.item(R.id.stressTestItem, R.drawable.ic_timer, "Stress Test")
 
         // Log Opus version for debugging
         try {

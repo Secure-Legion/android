@@ -1,10 +1,10 @@
 package com.securelegion
 
+import com.securelegion.design.SettingsPage
 import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.widget.EditText
-import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.securelegion.crypto.KeyManager
@@ -20,40 +20,27 @@ class DevicePasswordActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_device_password)
-
         keyManager = KeyManager.getInstance(this)
-
-        setupBackButton()
-        setupUI()
-        setupChangePasswordButton()
-        setupRemovePasswordButton()
-    }
-
-    private fun setupUI() {
-        val hasUserPassword = keyManager.hasUserDefinedPassword()
-
-        // Update header title and button label based on password state
-        val headerTitle = findViewById<TextView>(R.id.headerTitle)
-        val changeButtonLabel = findViewById<TextView>(R.id.changePasswordButtonLabel)
-        val currentPasswordLabel = findViewById<View>(R.id.currentPasswordInput)
-
-        if (hasUserPassword) {
-            headerTitle.text = "Change Password"
-            changeButtonLabel.text = "Change Password"
-        } else {
-            headerTitle.text = "Set Password"
-            changeButtonLabel.text = "Set Password"
+        val hasPassword = keyManager.hasUserDefinedPassword()
+        val title = if (hasPassword) "Change Password" else "Set Password"
+        val page = SettingsPage(this, title, R.drawable.ic_settings_key)
+        val fields = page.card()
+        if (hasPassword) {
+            page.field(fields, R.id.currentPasswordInput, "Current password", "Enter current password")
         }
-
-        // Show/hide remove password button
-        val removeButton = findViewById<View>(R.id.removePasswordButton)
-        removeButton.visibility = if (hasUserPassword) View.VISIBLE else View.GONE
+        page.field(fields, R.id.newPasswordInput, "New password", "Enter new password")
+        page.field(fields, R.id.confirmPasswordInput, "Confirm password", "Repeat new password")
+        page.button(R.id.changePasswordButton, title, primary = true)
+        setupChangePasswordButton()
+        if (hasPassword) {
+            page.button(R.id.removePasswordButton, "Remove Password", danger = true)
+            setupRemovePasswordButton()
+        }
     }
 
     private fun setupChangePasswordButton() {
         findViewById<View>(R.id.changePasswordButton).setOnClickListener {
-            val currentPassword = findViewById<EditText>(R.id.currentPasswordInput).text.toString()
+            val currentPassword = findViewById<EditText>(R.id.currentPasswordInput)?.text?.toString().orEmpty()
             val newPassword = findViewById<EditText>(R.id.newPasswordInput).text.toString()
             val confirmPassword = findViewById<EditText>(R.id.confirmPasswordInput).text.toString()
 
@@ -134,7 +121,7 @@ class DevicePasswordActivity : AppCompatActivity() {
                         ThemedToast.show(this@DevicePasswordActivity, "Password changed successfully!")
 
                         // Clear input fields
-                        findViewById<EditText>(R.id.currentPasswordInput).setText("")
+                        findViewById<EditText>(R.id.currentPasswordInput)?.text?.clear()
                         findViewById<EditText>(R.id.newPasswordInput).setText("")
                         findViewById<EditText>(R.id.confirmPasswordInput).setText("")
 
@@ -194,11 +181,5 @@ class DevicePasswordActivity : AppCompatActivity() {
             findViewById<EditText>(id)?.text?.clear()
         }
         super.onStop()
-    }
-
-    private fun setupBackButton() {
-        findViewById<View>(R.id.backButton).setOnClickListener {
-            finish()
-        }
     }
 }

@@ -151,7 +151,7 @@ internal class Design(val ctx: Context) {
         val bar = row().apply {
             setPadding(d(16),d(12),d(16),d(14))
             background = header()
-            addView(icon(R.drawable.ic_back_arrow,"Back",Color.WHITE,back), d(48), d(48))
+            addView(icon(R.drawable.ic_back_arrow,"Back",Color.WHITE,back).apply { id = R.id.backButton }, d(48), d(48))
             val center = row().apply {
                 gravity = Gravity.CENTER
                 if (emblem != 0) addView(ImageView(ctx).apply {
