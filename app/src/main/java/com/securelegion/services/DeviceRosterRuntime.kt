@@ -92,14 +92,27 @@ internal class DeviceRosterRuntime(private val context: Context) {
                         ChatDeliveryTrace.record(context.cacheDir, ChatDeliveryTrace.ListenerEvent.APP_UNLOCKED)
                         bufferingWhileLocked = false
                     }
-                    try { runAuthorizedSession() }
+                    var grant: ReceiveGrant? = null
+                    try {
+                        runAuthorizedSession { grant = it }
+                        val authorized = grant
+                        if (authorized != null && SessionManager.isLocked(context) &&
+                            listener.whileLocked(networkReady(), System.currentTimeMillis())) {
+                            bufferingWhileLocked = true
+                            runLocked(authorized, ReceiveTransport(connected = {
+                                networkReady() && (directArti || !TorService.isUserDisabled(context))
+                            }, send = { onion, wire ->
+                                (directArti || TorService.getTransportGate()?.isOpenNow() == true) &&
+                                    RustBridge.sendDeviceOnionFrame(onion, wire)
+                            }))
+                        }
+                    }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) {
                         listener.close()
-                        Log.w(TAG, "Device roster runtime unavailable: ${e.message}")
-                    }
-                    // Lock releases the profile, ratchets and workers. Keep the advertised
-                    // address and its bounded ciphertext queue until the next authenticated session.
+                        Log.w(TAG, "Device roster runtime unavailable")
+                    } finally { grant?.close() }
+                    if (bufferingWhileLocked && SessionManager.isUnlocked(context)) continue
                     if (SessionManager.isUnlocked(context)) {
                         listener.close()
                         delay(5_000)
@@ -117,7 +130,95 @@ internal class DeviceRosterRuntime(private val context: Context) {
         DeviceEnrollmentOwnerCoordinator.cancel()
     }
 
-    private suspend fun runAuthorizedSession() {
+    // Enter only after all foreground publishers, enrollment, sync and chat jobs
+    // have stopped and their profile credentials have been closed.
+    internal suspend fun runLocked(grant: ReceiveGrant, transport: ReceiveTransport) = kotlinx.coroutines.coroutineScope {
+        val owner = this
+        val database = grant.database
+        val account = grant.account
+        val roster = grant.roster
+        val inbox = grant.inbox
+        val identity = LocalDeviceIdentity.loadExisting(context)
+        val writers = GroupPacketWriters(this)
+        fun connected() = owner.isActive && SessionManager.isLocked(context) && transport.connected()
+        fun groupAllowed() = connected() && grant.current(identity) &&
+            roster.isLocalAuthorized(account, identity.deviceId, 4)
+        var chatJob: Job? = null
+        try {
+            val receiver = DelegatedGroupReceiver(database)
+            val delivery = DelegatedGroupDeliveryStore(database)
+            val cadence = GroupPollCadence()
+            val exchange = DeviceRosterExchange(database, roster)
+            ReceiveStats.count(ReceiveStats.Event.LISTENING)
+            ReceiveStats.count(if (SessionManager.needsSignIn) ReceiveStats.Event.AUTH_LOCK else ReceiveStats.Event.IDLE_LOCK)
+            ChatDeliveryTrace.record(context.cacheDir, ChatDeliveryTrace.ListenerEvent.BUFFERING_WHILE_LOCKED)
+            if (grant.current(identity) && roster.isLocalAuthorized(account, identity.deviceId, 1)) {
+                val chat = grant.chat(identity, transport, ::connected)
+                chatJob = launch(Dispatchers.IO) { chat.run() }
+            }
+            var maintenance = 0L
+            while (connected() && grant.current(identity)) {
+                if (SystemClock.elapsedRealtime() >= maintenance) {
+                    maintenance = SystemClock.elapsedRealtime() + 60_000
+                    inbox.prune(System.currentTimeMillis())
+                    if (groupAllowed()) runCatching {
+                        DirectMessageNotifications.drainGroups(context, database.openHelper.writableDatabase)
+                    }
+                }
+                for (poll in 0 until 8) {
+                    val frame = transport.pollShared() ?: break
+                    if (!connected() || !grant.current(identity)) break
+                    try {
+                        when (val type = frame[0].toInt() and 255) {
+                            DeviceGroupFrame.TYPE -> {
+                                val parsed = DeviceGroupFrame.parse(frame)
+                                require(groupAllowed() && parsed.recipientDeviceId == identity.deviceId &&
+                                    parsed.recipientAccount.contentEquals(account))
+                                val lane = if (parsed.kind == DeviceGroupFrame.Kind.DATA || parsed.isAcknowledgment)
+                                    ReceiveInbox.Lane.GROUP else ReceiveInbox.Lane.CONTROL
+                                inbox.offer(lane, parsed.senderAccount, frame)
+                            }
+                            0xA4 -> {
+                                // A signed removal must take effect before another delivery.
+                                if (frame.size >= 43 && frame.copyOfRange(11, 43).contentEquals(account))
+                                    exchange.acceptUpdate(frame, account, identity)
+                                else inbox.offer(ReceiveInbox.Lane.CONTROL, frame.copyOfRange(11, 43), frame)
+                            }
+                            0xB6, 0xB7 -> {
+                                val peer = DeviceSyncWireRoute.peerId(frame, identity.deviceId, account)
+                                require(roster.authorizedPeer(account, peer, 2) != null)
+                                inbox.offer(ReceiveInbox.Lane.CONTROL, peer.toByteArray(), frame)
+                            }
+                            0xA3, 0xA5 -> inbox.offer(ReceiveInbox.Lane.CONTROL, byteArrayOf(type.toByte()), frame)
+                        }
+                    } catch (_: Exception) { ReceiveStats.count(ReceiveStats.Event.REJECTED) }
+                }
+                for (index in 0 until 8) {
+                    val item = inbox.next(ReceiveInbox.Lane.GROUP) ?: break
+                    if (!groupAllowed()) break
+                    try {
+                        handleGroupFrame(writers, item.wire, account, identity, roster, receiver,
+                            delivery, database, cadence, transport, ::groupAllowed)
+                        inbox.done(item)
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { ReceiveStats.count(ReceiveStats.Event.REJECTED) }
+                }
+                delay(200)
+            }
+        } finally {
+            withContext(NonCancellable) {
+                chatJob?.cancelAndJoin()
+                writers.stop()
+            }
+            if (!grant.current(identity)) {
+                runCatching { inbox.invalidate() }
+                listener.close()
+            }
+            identity.close()
+        }
+    }
+
+    private suspend fun runAuthorizedSession(armed: (ReceiveGrant) -> Unit) {
         val keyManager = KeyManager.getInstance(context)
         val primary = keyManager.isInitialized()
         val linkedStore = if (primary) null else LinkedProfileCredentialStore(context)
@@ -147,6 +248,8 @@ internal class DeviceRosterRuntime(private val context: Context) {
                     .trim().take(64).ifBlank { "Android" }
                 DeviceRosterAuthority(roster).ensurePrimaryRoster(keyManager, identity, model)
             }
+            val grant = ReceiveGrant.arm(context, database, account, identity, linkedCrypto)
+            armed(grant)
             val settingsReceiver = DeviceSyncAccountSettingsReceiver(database, roster)
             val mediaFiles = if (primary) DeviceSyncMediaFiles(context, keyManager)
                 else DeviceSyncMediaFiles(context, linkedCrypto!!::encryptImage,
@@ -192,7 +295,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
             }
             if (!roster.isLocalAuthorized(account, identity.deviceId, 2)) {
                 if (roster.isLocalAuthorized(account, identity.deviceId, 1) || roster.isLocalAuthorized(account, identity.deviceId, 4))
-                    runLimitedSession(database, roster, account, identity, chat)
+                    runLimitedSession(database, roster, account, identity, chat, grant)
                 return
             }
             val exchange = DeviceRosterExchange(database, roster)
@@ -249,7 +352,7 @@ internal class DeviceRosterRuntime(private val context: Context) {
             var reconnectBootstrap = true
             var nextSourceCheckMs = 0L
             var lastSourceSequence = sourceSequence(database)
-            val chatJob = CoroutineScope(kotlin.coroutines.coroutineContext).launch(Dispatchers.IO) { chat.run() }
+            val chatJob = CoroutineScope(kotlin.coroutines.coroutineContext).launch(Dispatchers.IO) { chat.run(grant.inbox) }
             val groupWriters = GroupPacketWriters(CoroutineScope(kotlin.coroutines.coroutineContext))
             val cadence = GroupPollCadence()
             try {
@@ -265,7 +368,9 @@ internal class DeviceRosterRuntime(private val context: Context) {
                     networkReady() &&
                     roster.isLocalAuthorized(account, identity.deviceId, 0x02)) {
                     var handledGroup = false
-                    val frame = RustBridge.pollDeviceOnionFrame()
+                    val queued = grant.inbox.next(ReceiveInbox.Lane.CONTROL)
+                        ?: grant.inbox.next(ReceiveInbox.Lane.GROUP)
+                    val frame = queued?.wire ?: RustBridge.pollDeviceOnionFrame()
                     if (frame != null && frame.isNotEmpty()) {
                         try {
                             when (frame[0].toInt() and 0xff) {
@@ -425,7 +530,8 @@ internal class DeviceRosterRuntime(private val context: Context) {
                                     }
                                 }
                             }
-                        } catch (e: Exception) { Log.w(TAG, "Device roster frame rejected: ${e.message}") }
+                            if (queued != null) grant.inbox.done(queued)
+                        } catch (e: Exception) { Log.w(TAG, "Device roster frame rejected") }
                     }
                     val now = System.currentTimeMillis()
                     var localChangeWake = false
@@ -622,12 +728,13 @@ internal class DeviceRosterRuntime(private val context: Context) {
     private suspend fun runLimitedSession(database: SecureLegionDatabase,
                                             roster: DeviceRosterStore,
                                             account: ByteArray,
-                                            identity: LocalDeviceIdentity, chat: DeviceChatTransportRuntime) {
+                                            identity: LocalDeviceIdentity, chat: DeviceChatTransportRuntime,
+                                            grant: ReceiveGrant) {
         val receiver = DelegatedGroupReceiver(database)
         val delivery = DelegatedGroupDeliveryStore(database)
         val messages = DelegatedGroupMessageOutbox(database)
         openListener(roster, account, identity)
-        val chatJob = CoroutineScope(kotlin.coroutines.coroutineContext).launch(Dispatchers.IO) { chat.run() }
+        val chatJob = CoroutineScope(kotlin.coroutines.coroutineContext).launch(Dispatchers.IO) { chat.run(grant.inbox) }
         val groupWriters = GroupPacketWriters(CoroutineScope(kotlin.coroutines.coroutineContext))
         val cadence = GroupPollCadence()
         try {
@@ -639,12 +746,15 @@ internal class DeviceRosterRuntime(private val context: Context) {
                 (roster.isLocalAuthorized(account, identity.deviceId, 4) || roster.isLocalAuthorized(account, identity.deviceId, 1))) {
                 if (!roster.isLocalAuthorized(account, identity.deviceId, 4)) { delay(250); continue }
                 var handledGroup = false
-                val frame = RustBridge.pollDeviceOnionFrame()
+                val queued = grant.inbox.next(ReceiveInbox.Lane.GROUP)
+                    ?: grant.inbox.next(ReceiveInbox.Lane.CONTROL)
+                val frame = queued?.wire ?: RustBridge.pollDeviceOnionFrame()
                 if (frame != null && frame.isNotEmpty() &&
                     frame[0].toInt() and 255 == DeviceGroupFrame.TYPE)
                     try {
                         handleGroupFrame(groupWriters, frame, account, identity, roster,
                             receiver, delivery, database, cadence)
+                        if (queued != null) grant.inbox.done(queued)
                         handledGroup = true
                     }
                     catch (error: Exception) {
@@ -701,7 +811,10 @@ internal class DeviceRosterRuntime(private val context: Context) {
                                  roster: DeviceRosterStore,
                                  receiver: DelegatedGroupReceiver,
                                  delivery: DelegatedGroupDeliveryStore,
-                                 database: SecureLegionDatabase, cadence: GroupPollCadence) {
+                                 database: SecureLegionDatabase, cadence: GroupPollCadence,
+                                 transport: ReceiveTransport? = null,
+                                 authorized: () -> Boolean = { SessionManager.isUnlocked(context) }) {
+        check(authorized())
         val incoming = DeviceGroupFrame.parse(wire)
         if (incoming.kind.isName) {
             if (!SessionManager.isUnlocked(context)) return
@@ -724,11 +837,11 @@ internal class DeviceRosterRuntime(private val context: Context) {
             return
         }
         if (incoming.isAcknowledgment) {
-            if (!SessionManager.isUnlocked(context) ||
+            if (!authorized() ||
                 !roster.isLocalAuthorized(account, identity.deviceId, 0x04)) return
             if (delivery.acknowledge(wire, account, identity)) {
                 cadence.committed()
-                context.sendBroadcast(Intent("com.securelegion.NEW_GROUP_MESSAGE").apply {
+                if (SessionManager.isUnlocked(context)) context.sendBroadcast(Intent("com.securelegion.NEW_GROUP_MESSAGE").apply {
                     setPackage(context.packageName)
                     putExtra("GROUP_ID", incoming.groupId.joinToString("") {
                         "%02x".format(it.toInt() and 255)
@@ -740,8 +853,12 @@ internal class DeviceRosterRuntime(private val context: Context) {
         require(incoming.kind == DeviceGroupFrame.Kind.DATA ||
             incoming.kind == DeviceGroupFrame.Kind.REINVITATION ||
             incoming.kind == DeviceGroupFrame.Kind.PROOF_RESPONSE)
-        val result = receiver.receive(wire, account, identity)
-        if (result.complete && !result.duplicate)
+        val result = receiver.receive(wire, account, identity, authorized = authorized)
+        if (result.complete && !result.duplicate && authorized()) {
+            ReceiveStats.count(ReceiveStats.Event.COMMITTED)
+            runCatching { DirectMessageNotifications.drainGroups(context, database.openHelper.writableDatabase) }
+        }
+        if (result.complete && !result.duplicate && SessionManager.isUnlocked(context))
             context.sendBroadcast(Intent("com.securelegion.NEW_GROUP_MESSAGE").apply {
                 setPackage(context.packageName)
                 putExtra("GROUP_ID", incoming.groupId.joinToString("") {
@@ -753,18 +870,19 @@ internal class DeviceRosterRuntime(private val context: Context) {
                 val receipt = DeviceGroupFrame.parse(ack)
                 repeat(2) { attempt ->
                     if (attempt > 0) delay(1500)
-                    if (!SessionManager.isUnlocked(context) || !networkReady() ||
-                        !directArti && TorService.getTransportGate()?.isOpenNow() != true ||
+                    if (!authorized() || transport == null && (!networkReady() ||
+                        !directArti && TorService.getTransportGate()?.isOpenNow() != true) ||
                         !roster.isLocalAuthorized(account, identity.deviceId, receipt.requiredCapabilities))
                         return@reply
                     val onion = receiver.replyEndpoint(incoming, account, identity,
                         expectedReceipt = ack)
                     if (!kotlin.coroutines.coroutineContext.isActive ||
-                        !SessionManager.isUnlocked(context)) return@reply
-                    if (RustBridge.sendDeviceOnionFrame(onion, ack)) {
+                        !authorized()) return@reply
+                    if (transport?.send?.invoke(onion, ack) ?: RustBridge.sendDeviceOnionFrame(onion, ack)) {
+                        ReceiveStats.count(ReceiveStats.Event.RECEIPT_WRITTEN)
                         if (receipt.kind == DeviceGroupFrame.Kind.ACCOUNT_STORAGE_ACK &&
                             kotlin.coroutines.coroutineContext.isActive &&
-                            SessionManager.isUnlocked(context)) {
+                            authorized()) {
                             // Skip only this exact redundant account-reply task.
                             // Never mark a group message delivered on socket success.
                             val id = com.securelegion.database.DelegatedGroupChunkStore(database)

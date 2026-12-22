@@ -450,6 +450,55 @@ fn descriptor(op: &GroupOperation) -> Value {
         "epoch_removal_dependencies":op.epoch().map(|epoch|epoch.header().removal_frontier.iter().map(OpID::to_hex).collect::<Vec<_>>()),
         "certificate":op.certificate().map(|cert| B64.encode(cert.encoded()))})
 }
+// Only for the local timeline, after ctx.load() authenticated the committed log.
+// The events contain account-scoped IDs, never names or sender-supplied text.
+// Keep page cursors, operation counts, wire records and receipt coverage unchanged.
+fn role_events(ctx: &Context, state: &AccountGroupState) -> Vec<Value> {
+    let mut history: Vec<_> = ctx
+        .old
+        .iter()
+        .filter_map(GroupOperation::core_operation)
+        .filter(|op| matches!(op.op_type, OpType::MemberInvite | OpType::MemberRemove | OpType::RoleSet)
+            && !state.superseded().contains_key(&op.op_id))
+        .collect();
+    history.sort_by_key(|op| (op.lamport, op.op_id));
+    history.dedup_by_key(|op| op.op_id);
+    let mut roles = HashMap::new();
+    let mut events = std::collections::VecDeque::new();
+    for op in history {
+        match op.op_type {
+            OpType::MemberInvite => {
+                if let Ok(p) = op.decode_payload::<MemberInvitePayload>() {
+                    roles.insert(p.invited_device_id, p.role);
+                }
+            }
+            OpType::MemberRemove => {
+                if let Ok(p) = op.decode_payload::<MemberRemovePayload>() {
+                    roles.remove(&p.target_device_id);
+                }
+            }
+            OpType::RoleSet => {
+                let Ok(p) = op.decode_payload::<RoleSetPayload>() else { continue };
+                let Some(before) = roles.insert(p.target_device_id, p.new_role) else { continue };
+                let kind = match (before, p.new_role) {
+                    (Role::Member | Role::ReadOnly, Role::Admin) => "admin_promoted",
+                    (Role::Admin, Role::Member | Role::ReadOnly) => "admin_demoted",
+                    _ => continue,
+                };
+                if events.len() == 128 {
+                    events.pop_front();
+                }
+                events.push_back(json!({
+                    "op_id":op.op_id.to_hex(), "target":p.target_device_id.to_hex(),
+                    "timestamp_ms":op.timestamp_ms, "kind":kind
+                }));
+            }
+            _ => {}
+        }
+    }
+    events.into_iter().collect()
+}
+
 fn message_json(state: &AccountGroupState, m: &MessageEntry) -> Value {
     // A failed internal binding never guesses another epoch's key.
     let binding = state.message_cipher(m).ok();
@@ -1448,11 +1497,12 @@ pub fn execute(
                 }
             }
             messages.sort_by_key(|m| m.0);
+            let notices = if after.is_none() { role_events(&ctx, &current) } else { Vec::new() };
             if recent {
                 let has_more = messages.len() > limit;
                 let start = messages.len().saturating_sub(limit);
                 let page = &messages[start..];
-                return encode_result(&json!({"messages":page.iter().map(|m|&m.1).collect::<Vec<_>>(),
+                return encode_result(&json!({"role_events":notices,"messages":page.iter().map(|m|&m.1).collect::<Vec<_>>(),
                     "has_more":has_more,"next":page.first().map(|m|m.0.to_hex())}));
             }
             let mut page = messages
@@ -1462,7 +1512,7 @@ pub fn execute(
                 .collect::<Vec<_>>();
             let has_more = page.len() > limit;
             page.truncate(limit);
-            json!({"messages":page.iter().map(|m|&m.1).collect::<Vec<_>>(),"has_more":has_more,
+            json!({"role_events":notices,"messages":page.iter().map(|m|&m.1).collect::<Vec<_>>(),"has_more":has_more,
                 "next":page.last().map(|m|m.0.to_hex())})
         }
         Request::PrepareInvitation {

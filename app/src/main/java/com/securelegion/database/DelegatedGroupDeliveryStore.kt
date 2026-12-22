@@ -19,7 +19,7 @@ internal class DelegatedGroupDeliveryStore(private val database: SecureLegionDat
     private val rosters = DeviceRosterStore(database)
     private val trust = DelegatedGroupRosterTrust(database)
     private val states = DelegatedGroupStateStore(database)
-    private var scanCursor: Triple<Long, String, String>? = null
+    private var scanCursor = ""
 
     fun prepare(account: ByteArray, identity: LocalDeviceIdentity,
                 nowMs: Long = System.currentTimeMillis()): Int {
@@ -31,29 +31,26 @@ internal class DelegatedGroupDeliveryStore(private val database: SecureLegionDat
             val ownRoster = rosters.fetchSignedRoster(account)
                 ?: throw IllegalStateException("Local roster unavailable")
             val cert = localCertificate(db, account, identity.deviceId, nowMs)
-            val targets = ArrayList<Array<String>>()
-            val start = scanCursor
-            db.query(SimpleSQLiteQuery("SELECT o.op_id,o.group_id,t.target_account,t.mode," +
-                "o.created_at_ms " +
-                "FROM delegated_group_origins o JOIN delegated_group_targets t " +
-                "ON t.op_id=o.op_id WHERE o.local_device=? AND " +
-                "(? IS NULL OR o.created_at_ms>? OR " +
-                "(o.created_at_ms=? AND o.op_id>?) OR " +
-                "(o.created_at_ms=? AND o.op_id=? AND t.target_account>?)) " +
-                "ORDER BY o.created_at_ms,o.op_id,t.target_account LIMIT 128",
-                arrayOf<Any?>(identity.deviceId, start?.first, start?.first,
-                    start?.first, start?.second, start?.first, start?.second,
-                    start?.third)))
+            // The v4 database retains an origin after delivery. Rotate by
+            // (group, account), then pick a head independently on each device.
+            val lanes = ArrayList<Array<String>>()
+            db.query(SimpleSQLiteQuery("""
+                SELECT DISTINCT o.group_id,t.target_account,
+                    o.group_id || '/' || t.target_account AS queue_key
+                FROM delegated_group_origins o
+                JOIN delegated_group_targets t ON t.op_id=o.op_id
+                WHERE o.local_device=?
+                ORDER BY CASE WHEN (o.group_id || '/' || t.target_account)>? THEN 0 ELSE 1 END,
+                    queue_key LIMIT 16
+                """.trimIndent(), arrayOf(identity.deviceId, scanCursor)))
                 .use { cursor -> while (cursor.moveToNext())
-                    targets.add(arrayOf(cursor.getString(0), cursor.getString(1),
-                        cursor.getString(2), cursor.getString(3),
-                        cursor.getLong(4).toString())) }
+                    lanes.add(arrayOf(cursor.getString(0), cursor.getString(1), cursor.getString(2))) }
             var made = 0
-            var lastProcessed: Array<String>? = null
-            for (target in targets) {
+            var lastProcessed = ""
+            for (lane in lanes) {
                 if (made >= 8) break
-                lastProcessed = target
-                val targetAccount = Base64.decode(target[2], Base64.DEFAULT)
+                lastProcessed = lane[2]
+                val targetAccount = Base64.decode(lane[1], Base64.DEFAULT)
                 if (targetAccount.size != 32 || targetAccount.contentEquals(account)) continue
                 val rosterBytes = signedRoster(db, targetAccount) ?: continue
                 val verified = try { verifyRoster(rosterBytes, targetAccount, nowMs) }
@@ -67,6 +64,16 @@ internal class DelegatedGroupDeliveryStore(private val database: SecureLegionDat
                     if (certificate.getInt("capabilities") and 0x04 == 0 ||
                         nowMs !in certificate.getLong("issued_at_ms") until
                             certificate.getLong("expires_at_ms")) continue
+                    // A durable retry already has its own deadline. Never seal
+                    // a second copy while this destination still owes its ACK.
+                    if (db.query(SimpleSQLiteQuery("""
+                        SELECT 1 FROM delegated_group_delivery_batches
+                        WHERE local_device=? AND group_id=? AND target_account=? AND target_device=?
+                        LIMIT 1
+                        """.trimIndent(), arrayOf(identity.deviceId, lane[0], lane[1], deviceId)))
+                        .use { it.moveToFirst() }) continue
+                    val target = nextForDevice(db, identity.deviceId, lane[0], lane[1], deviceId)
+                        ?: continue
                     if (batchExists(db, target[0], target[2], deviceId) ||
                         completed(db, target[0], target[2], deviceId)) continue
                     val state = states.loadInTransaction(db, target[1], account, nowMs)
@@ -89,7 +96,7 @@ internal class DelegatedGroupDeliveryStore(private val database: SecureLegionDat
                             DeviceGroupProtocolBridge.execute(request,
                                 signingSeed = seed, groupKey = state.groupKey)
                         } else {
-                            request.put("acknowledged", progress).put("limit", 128)
+                            request.put("acknowledged", progress).put("limit", if (terminal) 128 else 32)
                             if (terminal) request.put("terminal_recipient", target[2])
                             DeviceGroupProtocolBridge.execute(request,
                                 groupKey = state.groupKey)
@@ -217,10 +224,7 @@ internal class DelegatedGroupDeliveryStore(private val database: SecureLegionDat
                 }
             }
             db.setTransactionSuccessful()
-            scanCursor = if (targets.size < 128 && made < 8) null
-                else lastProcessed?.let {
-                    Triple(it[4].toLong(), it[0], it[2])
-                }
+            scanCursor = lastProcessed
             return made
         } finally { db.endTransaction() }
     }
@@ -367,7 +371,8 @@ internal class DelegatedGroupDeliveryStore(private val database: SecureLegionDat
                     if (it.moveToFirst()) hashes(it.getString(0)) else emptySet()
                 }
             else null
-            val updated = GroupReceiptRules.advance(progress, priorAccount, hashes(coverage))
+            val covered = hashes(coverage)
+            val updated = GroupReceiptRules.advance(progress, priorAccount, covered)
             db.execSQL("INSERT OR REPLACE INTO delegated_group_delivery_progress " +
                 "(group_id,local_device,target_account,target_device,acknowledged," +
                 "updated_at_ms) VALUES (?,?,?,?,?,?)", arrayOf(candidate[2],
@@ -377,6 +382,26 @@ internal class DelegatedGroupDeliveryStore(private val database: SecureLegionDat
                     "(group_id,local_device,target_account,acknowledged,updated_at_ms) " +
                     "VALUES (?,?,?,?,?)", arrayOf(candidate[2], identity.deviceId,
                         candidate[3], JSONArray(updated.account.sorted()).toString(), nowMs))
+            // Only records from this authenticated plan can complete other
+            // text rows. A sibling device or an absent origin stays pending.
+            if (covered.size in 1..128) {
+                val args = arrayListOf<Any>(candidate[4], candidate[2], identity.deviceId,
+                    candidate[3], candidate[1], candidate[1])
+                args.addAll(covered)
+                val slots = List(covered.size) { "?" }.joinToString(",")
+                db.execSQL("""
+                    INSERT OR IGNORE INTO delegated_group_delivery_completed
+                    (op_id,target_account,target_device)
+                    SELECT o.op_id,t.target_account,? FROM delegated_group_origins o
+                    JOIN delegated_group_targets t ON t.op_id=o.op_id
+                    JOIN delegated_group_acceptance a ON a.group_id=o.group_id AND a.op_id=o.op_id
+                    JOIN crdt_op_log l ON l.groupId=o.group_id AND l.opId=o.op_id
+                    WHERE o.group_id=? AND o.local_device=? AND t.target_account=?
+                      AND o.op_id<>? AND t.mode='live' AND l.opType='MsgAdd'
+                      AND EXISTS(SELECT 1 FROM crdt_op_log x WHERE x.opId=? AND x.groupId=o.group_id AND x.opType='MsgAdd')
+                      AND a.operation_hash IN ($slots)
+                    """.trimIndent(),args.toTypedArray())
+            }
             if (candidate[7] == 1) db.execSQL("INSERT OR IGNORE INTO " +
                 "delegated_group_delivery_completed " +
                 "(op_id,target_account,target_device) VALUES (?,?,?)",
@@ -491,6 +516,31 @@ internal class DelegatedGroupDeliveryStore(private val database: SecureLegionDat
         "SELECT 1 FROM delegated_group_delivery_batches WHERE op_id=? AND " +
             "target_account=? AND target_device=?", arrayOf(op, account, device)))
         .use { it.moveToFirst() }
+
+    private fun nextForDevice(db: SupportSQLiteDatabase, local: String, group: String,
+                              account: String, device: String): Array<String>? {
+        val query = """
+            SELECT o.op_id,t.mode,l.opType
+            FROM delegated_group_origins o JOIN delegated_group_targets t ON t.op_id=o.op_id
+            JOIN crdt_op_log l ON l.groupId=o.group_id AND l.opId=o.op_id
+            WHERE o.local_device=? AND o.group_id=? AND t.target_account=?
+              AND NOT EXISTS (
+                SELECT 1 FROM delegated_group_delivery_completed c
+                WHERE c.op_id=o.op_id AND c.target_account=t.target_account AND c.target_device=?
+              )
+            ORDER BY l.lamport,o.op_id LIMIT 32
+            """.trimIndent()
+        var head: Array<String>? = null
+        db.query(SimpleSQLiteQuery(query, arrayOf(local, group, account, device))).use { rows ->
+            while (rows.moveToNext()) {
+                val text = rows.getString(1) == "live" && rows.getString(2) == "MsgAdd"
+                if (!text && head != null) break
+                head = arrayOf(rows.getString(0), group, account, rows.getString(1))
+                if (!text) break
+            }
+        }
+        return head
+    }
 
     private fun completed(db: SupportSQLiteDatabase, op: String,
                           account: String, device: String) = db.query(SimpleSQLiteQuery(

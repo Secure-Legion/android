@@ -2388,6 +2388,21 @@ class KeyManager private constructor(context: Context) {
 
     // ==================== MESSAGE CONTENT ENCRYPTION (AES-256-GCM at rest) ====================
 
+    internal fun receiveWriter(context: Context): ReceiveContentWriter =
+        ReceiveContentWriter.create { purpose ->
+            synchronized(seedCacheLock) {
+                check(com.securelegion.utils.SessionManager.isUnlocked(context))
+                // Never unwrap a protected seed for background delivery.
+                check(cachedSeedBytes != null || !isSeedWrapped())
+                when (purpose) {
+                    "text" -> getMessageContentEncryptionKey()
+                    "image" -> getImageFileEncryptionKey()
+                    "voice" -> getVoiceFileEncryptionKey()
+                    else -> error("Unsupported storage purpose")
+                }
+            }
+        }
+
     /**
      * Derive message content encryption key from BIP39 seed.
      * Uses separate domain separator for key isolation from voice/image/database keys.

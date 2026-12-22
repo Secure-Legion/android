@@ -61,6 +61,9 @@ object SecureRuntime {
         try {
             // Welcome and account setup also need the mode before their views inflate.
             DisplayMode.initialize(app)
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                runCatching { com.securelegion.crypto.ReceiveContentWriter.cleanup() }
+            }
 
             // Auto-start Tor if account exists (was Application.onCreate:94-119).
             try {

@@ -2946,6 +2946,115 @@ fn delegated_payloads_reject_unknown_fields_alias_membership_and_privileged_invi
 }
 
 #[test]
+fn verified_admin_notices_survive_paging_and_ignore_rights_edits() {
+    let rosters = [full(1), full(2)];
+    let target = DeviceID::from_pubkey(&public(2));
+    let invite = direct(
+        1,
+        11,
+        OpType::MemberInvite,
+        &MemberInvitePayload {
+            invited_device_id: target,
+            invited_pubkey: public(2),
+            role: Role::Member,
+            encrypted_group_secret: KEY.to_vec(),
+        },
+        2,
+    );
+    let accept = direct(
+        2,
+        12,
+        OpType::MemberAccept,
+        &MemberAcceptPayload {
+            invite_op_id: invite.operation().op_id,
+        },
+        3,
+    );
+    let update = |clock, role, rights| {
+        direct(
+            1,
+            11,
+            OpType::RoleSet,
+            &RoleSetPayload {
+                target_device_id: target,
+                new_role: role,
+                admin_rights: rights,
+                custom_title: None,
+            },
+            clock,
+        )
+    };
+    let mut changed = AdminRights::all_true();
+    changed.can_invite = false;
+    let mut old = vec![
+        founding(),
+        invite,
+        accept,
+        update(4, Role::Admin, Some(AdminRights::all_true())),
+        update(5, Role::Admin, Some(changed)),
+        update(6, Role::ReadOnly, None),
+        update(7, Role::Admin, Some(AdminRights::all_true())),
+    ];
+    let expected: Vec<_> = [
+        (3, "admin_promoted"),
+        (5, "admin_demoted"),
+        (6, "admin_promoted"),
+    ]
+    .into_iter()
+    .map(|(i, kind)| {
+        json!({
+            "op_id": old[i].operation().op_id.to_hex(),
+            "target": target.to_hex(), "timestamp_ms": 2000, "kind": kind
+        })
+    })
+    .collect();
+    let read = |root, entries: &[GroupOperation], recent, after: Value| {
+        call(
+            json!({"operation":"read_messages","state":state(root, entries, &rosters),
+            "after":after, "recent":recent, "limit":100}),
+            None,
+            true,
+        )
+        .unwrap()
+    };
+    let initial = read(2, &old, true, Value::Null);
+    assert_eq!(initial["role_events"], json!(expected));
+    assert_eq!(initial["messages"], json!([]));
+    for n in 0..257u64 {
+        let mut id = [0; 32];
+        id[..8].copy_from_slice(&(n + 1).to_be_bytes());
+        old.push(direct(
+            1,
+            11,
+            OpType::MsgAdd,
+            &MsgAddPayload {
+                msg_id: id,
+                ciphertext: vec![3; 32],
+                nonce: [4; 24],
+            },
+            n + 8,
+        ));
+    }
+    let recent = read(2, &old, true, Value::Null);
+    assert_eq!(recent["role_events"], json!(expected));
+    assert_eq!(recent["messages"].as_array().unwrap().len(), 100);
+    let mut cursor = Value::Null;
+    for size in [100, 100, 57] {
+        let page = read(1, &old, false, cursor.clone());
+        assert_eq!(page["messages"].as_array().unwrap().len(), size);
+        assert_eq!(
+            page["role_events"],
+            if cursor.is_null() {
+                json!(expected)
+            } else {
+                json!([])
+            }
+        );
+        cursor = page["next"].clone();
+    }
+}
+
+#[test]
 fn admin_rights_cannot_be_used_to_grant_ownership_or_rewrite_owner_permissions() {
     let rosters = [full(1), full(2)];
     let invite = direct(

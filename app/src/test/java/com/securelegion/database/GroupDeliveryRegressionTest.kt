@@ -53,6 +53,48 @@ class GroupDeliveryRegressionTest {
         }
     }
 
+    @Test fun roleEventsSurviveIndexedReadsAndExpireWithTheSnapshot() {
+        val event = GroupRoleEvent("op", "member", 2000, true)
+        val history = (1..501).map { it.toString() }
+        val cursors = mutableListOf<String?>()
+        fun read(limit: Int, previous: GroupHistoryWindow.Index?, snapshot: String = "first") =
+            GroupHistoryWindow.read(snapshot, history.size, limit, previous, { id: String -> id }) { recent, after ->
+                cursors.add(after)
+                val start = if (recent) history.size - 100 else after?.toInt() ?: 0
+                val rows = history.drop(start).take(100)
+                val notices = if (after == null && snapshot == "first") listOf(event) else emptyList()
+                GroupHistoryWindow.Page(rows, recent || rows.last() != history.last(), rows.last(), notices)
+            }
+        assertEquals(listOf(event), read(100, null).roleEvents)
+        val older = read(200, null)
+        assertEquals(listOf(event), older.roleEvents)
+        cursors.clear()
+        val cached = read(300, older.index)
+        assertEquals("200", cursors.first())
+        assertEquals(history.takeLast(300), cached.rows)
+        assertEquals(listOf(event), cached.roleEvents)
+        assertTrue(read(300, cached.index, "second").roleEvents.isEmpty())
+    }
+
+    @Test fun roleEventDecoderAcceptsOnlyUniqueTypedNativeEvents() {
+        val target = "a".repeat(32)
+        fun event(n: Int) = org.json.JSONObject()
+            .put("op_id", "$target:0000000000000001:${n.toString(16).padStart(16, '0')}")
+            .put("target", target).put("timestamp_ms", n + 1L).put("kind", "admin_promoted")
+        val source = org.json.JSONArray()
+            .put(event(0).put("kind", "other"))
+            .put(event(1).put("op_id", "bad"))
+            .put(event(2).put("target", "malformed"))
+            .put(event(3).put("timestamp_ms", 0))
+            .put(event(4)).put(event(4))
+            .put(event(5).put("kind", "admin_demoted"))
+        assertTrue(GroupRoleEvent.fromNative(null).isEmpty())
+        val decoded = GroupRoleEvent.fromNative(source)
+        assertEquals(listOf(true, false), decoded.map { it.promoted })
+        val capped = org.json.JSONArray().also { rows -> repeat(130) { rows.put(event(it)) } }
+        assertEquals(128, GroupRoleEvent.fromNative(capped).size)
+    }
+
     @Test fun repeatedOrStalledHistoryCursorsCannotLoop() {
         fun page(stall: Boolean) = GroupHistoryWindow.read("s", 5, 200, null, { it: String -> it }) { _, after ->
             if (after == null || stall) GroupHistoryWindow.Page(listOf("1", "2"), true, "2")

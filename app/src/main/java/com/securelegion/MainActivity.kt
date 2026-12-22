@@ -803,7 +803,7 @@ class MainActivity : BaseActivity() {
                 }
                 // Cancel message notifications (grouped MESSAGES_*)
                 if (group?.startsWith("MESSAGES_") == true) {
-                    notificationManager.cancel(id)
+                    notificationManager.cancel(sbn.tag, id)
                     continue
                 }
                 // Cancel pending message summary

@@ -83,6 +83,8 @@ class HelpActivity : BaseActivity() {
         sb.appendLine("Android: ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})")
         sb.appendLine("App: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         sb.appendLine()
+        sb.appendLine("=== Receiver totals since process start ===")
+        sb.appendLine(com.securelegion.services.ReceiveStats.snapshot())
         sb.appendLine("=== Chat delivery (UTC) ===")
         val trace = ChatDeliveryTrace.snapshot(cacheDir)
         sb.appendLine(trace.ifEmpty { "No recorded chat delivery events." })

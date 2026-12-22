@@ -58,6 +58,11 @@ internal class LinkedProfileContentCrypto(context: Context) : Closeable {
         } finally { key.fill(0) }
     }
 
+    fun receiveWriter(context: Context) = ReceiveContentWriter.create { purpose ->
+        check(!closed && com.securelegion.utils.SessionManager.isUnlocked(context))
+        key(purpose)
+    }
+
     private fun key(purpose: String): ByteArray = MessageDigest.getInstance("SHA-256")
         .digest("secure-legion-linked-content-v1/$purpose\u0000".toByteArray() + databaseKey)
 

@@ -13,6 +13,11 @@ internal class DelegatedGroupReceiver(private val database: SecureLegionDatabase
     data class Result(val complete: Boolean, val ack: ByteArray? = null,
                       val duplicate: Boolean = false)
 
+    init {
+        database.openHelper.writableDatabase.execSQL("CREATE TABLE IF NOT EXISTS " +
+            "receive_group_alerts(op TEXT PRIMARY KEY, group_id TEXT NOT NULL)")
+    }
+
     private val trust = DelegatedGroupRosterTrust(database)
     private val chunks = DelegatedGroupChunkStore(database)
     private val states = DelegatedGroupStateStore(database)
@@ -43,7 +48,8 @@ internal class DelegatedGroupReceiver(private val database: SecureLegionDatabase
 
     fun receive(wire: ByteArray, account: ByteArray,
                     identity: LocalDeviceIdentity,
-                    nowMs: Long = System.currentTimeMillis()): Result {
+                    nowMs: Long = System.currentTimeMillis(),
+                    authorized: () -> Boolean = { true }): Result {
         val frame = DeviceGroupFrame.parse(wire)
         require(frame.kind in setOf(DeviceGroupFrame.Kind.DATA,
             DeviceGroupFrame.Kind.REINVITATION,
@@ -111,7 +117,10 @@ internal class DelegatedGroupReceiver(private val database: SecureLegionDatabase
                     DeviceGroupBundle.Mode.LIVE -> states.applyLiveInTransaction(db,
                         groupId, account, bundle.packedOperations,
                         bundle.ratifications, bundle.rosters.map { it.account },
-                        nowMs = nowMs)
+                        nowMs = nowMs, onUnread = { op ->
+                            db.execSQL("INSERT OR IGNORE INTO receive_group_alerts(op,group_id) VALUES (?,?)",
+                                arrayOf(op, groupId))
+                        })
                     DeviceGroupBundle.Mode.REINVITATION ->
                         states.applyLiveInTransaction(db, groupId, account,
                             bundle.packedOperations, bundle.ratifications,
@@ -190,6 +199,7 @@ internal class DelegatedGroupReceiver(private val database: SecureLegionDatabase
                         frame.senderDeviceId, frame.bundleHash, frame.bundleLength,
                         frame.chunkCount, ack, nowMs))
                 chunks.finishInTransaction(db, complete)
+                check(authorized())
                 db.setTransactionSuccessful()
                 return Result(true, ack)
             } finally { db.endTransaction() }

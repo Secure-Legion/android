@@ -22,7 +22,7 @@ class GroupReceiptDeviceTest {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext
     private fun b64(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP)
 
-    private inner class Peer(
+    internal inner class Peer(
         val device: LocalDeviceIdentity = LocalDeviceIdentity.createEphemeral(),
         extra: LocalDeviceIdentity? = null,
         primary: Peer? = null
@@ -296,6 +296,99 @@ class GroupReceiptDeviceTest {
         assertEquals("Pending", a.groups.display(group, a.account).messages.single().deliveryStatus)
         a.settle(ack)
         assertNotEquals("Pending", a.groups.display(group, a.account).messages.single().deliveryStatus)
+    }
+
+    /** Hold the first sealed batch across a scheduler restart and add more work behind it. */
+    @Test fun delayedBurstPreservesRoleOrderAndExactReceiptCoverage() = pairedGroup { a, b, group ->
+        val count = InstrumentationRegistry.getArguments().getString("burstCount")?.toInt() ?: 48
+        require(count in setOf(48, 120))
+        val barrier = if (count == 120) 48 else 35
+        val bodies = (1..count).map { "burst-$it" }
+        bodies.take(barrier).forEach { a.send(group, it) }
+        val first = a.next()
+        val now = System.currentTimeMillis()
+        a.delivery.defer(first.id, now)
+        val restarted = DelegatedGroupDeliveryStore(a.db)
+        assertTrue(restarted.due(a.account, a.device, now + 9999).isEmpty())
+        val retry = restarted.due(a.account, a.device, now + 10000).single()
+        assertTrue(first.id == retry.id && first.wires.size == retry.wires.size &&
+            first.wires.indices.all { first.wires[it].contentEquals(retry.wires[it]) })
+        val rights = JSONObject().put("can_invite", true).put("can_remove", false)
+            .put("can_change_info", false).put("can_delete_messages", false)
+            .put("can_pin_messages", false).put("can_add_admins", false)
+        a.groups.setRole(group, a.account, b.account, "Admin", rights, null, a.device)
+        bodies.drop(barrier).forEach { a.send(group, it) }
+        assertEquals(0, restarted.prepare(a.account, a.device))
+        assertTrue(b.groups.display(group, b.account).messages.isEmpty())
+        var batch = retry
+        var countAtReceiver = 0
+        var promoted = false
+        var batches = 0
+        while (true) {
+            assertTrue("Repeated completed origins", ++batches <= 12)
+            val ack = b.receive(batch)
+            if (batches == 1) {
+                val duplicate = b.receiver.receive(batch.wires.first(), b.account, b.device)
+                assertTrue(duplicate.duplicate)
+                assertArrayEquals(ack, duplicate.ack)
+            }
+            assertTrue(restarted.acknowledge(ack, a.account, a.device))
+            assertFalse(restarted.acknowledge(ack, a.account, a.device))
+            val incoming = b.groups.display(group, b.account, limit = 200)
+            val n = incoming.messages.size
+            assertTrue(n in countAtReceiver..(countAtReceiver + 32))
+            assertTrue(incoming.messages.map { it.text }.toSet() == bodies.take(n).toSet())
+            if (incoming.roleEvents.isEmpty()) {
+                assertFalse(promoted)
+                assertTrue(n <= barrier)
+            } else {
+                assertTrue(incoming.roleEvents.single().promoted)
+                if (!promoted) assertEquals(barrier, n)
+                promoted = true
+            }
+            countAtReceiver = n
+            val sender = a.groups.display(group, a.account, limit = 200)
+            assertEquals(count - n, sender.messages.count { it.deliveryStatus == "Pending" })
+            if (restarted.prepare(a.account, a.device) == 0) break
+            batch = restarted.due(a.account, a.device).single()
+        }
+        assertEquals(count, countAtReceiver)
+        assertTrue(promoted)
+        assertTrue(restarted.due(a.account, a.device).isEmpty())
+        val sent = a.groups.display(group, a.account, limit = 200).messages
+        val received = b.groups.display(group, b.account, limit = 200).messages
+        assertEquals(count, received.map { it.id }.distinct().size)
+        assertTrue(received.associate { it.id to it.text } == sent.associate { it.id to it.text })
+    }
+
+    @Test fun deferredGroupDoesNotBlockAnotherGroupOnTheSameDevice() = pairedGroup { a, b, first ->
+        val second = a.groups.createGroup("Second", a.account, a.device)
+        a.groups.inviteMember(second, a.account, b.account, a.device)
+        a.settle(b.receive(a.next()))
+        assertTrue(b.groups.acceptInvite(second, b.account, b.device))
+        b.settle(a.receive(b.next()))
+
+        a.send(first, "first")
+        val waiting = a.next()
+        val later = System.currentTimeMillis() + 60_000L
+        a.delivery.defer(waiting.id, later)
+        a.send(second, "second")
+        val ready = a.next()
+        assertNotEquals(waiting.id, ready.id)
+        val receipt = b.receive(ready)
+        a.settle(receipt)
+        assertFalse(a.delivery.acknowledge(receipt, a.account, a.device))
+        assertEquals("Pending", a.groups.display(first, a.account).messages.single().deliveryStatus)
+        assertNull(a.groups.display(second, a.account).messages.single().deliveryStatus)
+        assertTrue(b.groups.display(first, b.account).messages.isEmpty())
+        assertEquals(0, a.delivery.prepare(a.account, a.device))
+        assertTrue(a.delivery.due(a.account, a.device, later + 9999).isEmpty())
+        val retry = a.delivery.due(a.account, a.device, later + 10000).single()
+        assertTrue(waiting.id == retry.id)
+        a.settle(b.receive(retry))
+        assertEquals(0, a.delivery.prepare(a.account, a.device))
+        assertTrue(a.delivery.due(a.account, a.device, later + 10000).isEmpty())
+        assertNull(a.groups.display(first, a.account).messages.single().deliveryStatus)
     }
 
     @Test fun firstDeviceReceiptClearsPendingAndKeepsTheOfflineCopyDue() {

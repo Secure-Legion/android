@@ -454,6 +454,20 @@ class GroupChatActivity : BaseActivity(), KeyboardVisibilityListener {
                                 failed = isMe && msg.deliveryStatus == "Not delivered",
                                 messageType = if (sticker == null) "TEXT" else "STICKER")
                         }.toMutableList()
+                        // Only committed native events can create these rows. Resolve names locally
+                        // even on a cached page, so a block or a later name update takes effect.
+                        for (event in display.roleEvents) {
+                            val name = labels[event.target]?.name ?: fallback
+                            val text = when {
+                                event.target == ownId && event.promoted -> getString(R.string.group_admin_promoted_self)
+                                event.target == ownId -> getString(R.string.group_admin_demoted_self)
+                                event.promoted -> getString(R.string.group_admin_promoted, name)
+                                else -> getString(R.string.group_admin_demoted, name)
+                            }
+                            mapped.add(GroupChatMessage(
+                                messageId = "sys_role_${event.operationId}", text = text,
+                                timestamp = event.timestampMs, isSentByMe = false, messageType = "SYSTEM"))
+                        }
                         for (draft in display.drafts) {
                             val sticker = GroupReceiptRules.stickerAsset(draft.text)
                             mapped.add(GroupChatMessage(messageId = draft.id,

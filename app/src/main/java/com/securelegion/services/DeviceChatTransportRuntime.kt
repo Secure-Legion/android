@@ -40,51 +40,89 @@ internal class DeviceChatTransportRuntime(
     private var pruneAt = 0L
     private var readAt = 0L
 
-    suspend fun run(): Unit = coroutineScope {
+    private var io: ReceiveTransport? = null
+    private val restricted get() = io != null
+    private var canSeal = true
+    private var staged: ReceiveInbox? = null
+
+    fun receiveOnly(inbox: ReceiveInbox, available: Boolean, transport: ReceiveTransport) {
+        io = transport
+        canSeal = available
+        staged = inbox
+    }
+
+    suspend fun run(backlog: ReceiveInbox? = null): Unit = coroutineScope {
+        if (!restricted) staged = backlog
         launch { loop(100) { receive(this@coroutineScope) } }
         launch { loop(250) { replies(this@coroutineScope) } }
-        launch { loop(350) { outgoing(this@coroutineScope) } }
+        if (!restricted) launch { loop(350) { outgoing(this@coroutineScope) } }
     }
 
     private suspend fun loop(pause: Long, tick: () -> Unit) {
         while (kotlin.coroutines.coroutineContext.isActive) {
             try { if (active()) tick() }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { Log.w(TAG, "Chat work deferred: ${e.message}") }
+            catch (e: Exception) { ReceiveStats.count(ReceiveStats.Event.REJECTED) }
             delay(pause)
         }
     }
 
     private fun receive(scope: CoroutineScope) {
-        repeat(16) {
-            val packet = RustBridge.pollDeviceChatFrame() ?: return
-            val handle = ByteBuffer.wrap(packet).long
-            val offset = if (handle == 0L) 8 else 72
-            val frame = DeviceTransportFrame.parse(packet.copyOfRange(offset, packet.size))
-            require(active() && frame.recipientAccount.contentEquals(account) &&
-                frame.recipientDeviceId == identity.deviceId)
-            val peer = roster.authorizedPeer(frame.senderAccount, frame.senderDeviceId, 1) ?: return@repeat
-            val inline = handle != 0L && RustBridge.verifySignature(frame.replyOffer(),
-                packet.copyOfRange(8, 72), peer.signingKey)
-            val wire = process(scope, frame, inline) ?: return@repeat
-            if (inline) {
+        val inbox = staged
+        // Keep inline stream offers only for this poll. Replays use the existing
+        // durable response outbox and can never write to an old stream handle.
+        val offers = HashMap<String, Long>()
+        if (restricted) {
+            for (poll in 0 until 8) {
+                val packet = requireNotNull(io).pollDirect() ?: break
+                try {
+                    val (frame, handle) = parsePacket(packet)
+                    val id = requireNotNull(inbox).offer(ReceiveInbox.Lane.DIRECT, frame.senderAccount, frame.wire)
+                    if (id != null && handle != 0L) offers[id] = handle
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { ReceiveStats.count(ReceiveStats.Event.REJECTED) }
+            }
+            if (!canSeal) return
+        }
+        for (index in 0 until 16) {
+            val item = inbox?.next(ReceiveInbox.Lane.DIRECT)
+            val (frame, handle) = if (item != null)
+                DeviceTransportFrame.parse(item.wire) to (offers[item.id] ?: 0L)
+            else if (restricted) return
+            else parsePacket(RustBridge.pollDeviceChatFrame() ?: return)
+            val peer = roster.authorizedPeer(frame.senderAccount, frame.senderDeviceId, 1) ?: continue
+            val wire = process(scope, frame, handle != 0L)
+            if (item != null) inbox.done(item)
+            if (handle != 0L && wire != null) {
                 val response = DeviceTransportFrame.parse(wire)
                 scope.launch {
-                    try { if (active() && roster.authorizedPeer(frame.senderAccount, frame.senderDeviceId, 1)?.onion == peer.onion) {
-                        val written = RustBridge.replyDeviceChatFrame(handle, wire)
-                        traceReceipt(response, written)
-                        if (written) DeviceChatDeliveryStore.responseAttempt(db, response, true, System.currentTimeMillis())
-                    } } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) {
-                        traceReceipt(response, false)
-                        Log.w(TAG, "Inline receipt deferred: ${e.message}")
-                    }
+                    try {
+                        if (active() && roster.authorizedPeer(frame.senderAccount, frame.senderDeviceId, 1)?.onion == peer.onion) {
+                            val written = io?.inline?.invoke(handle, wire) ?: RustBridge.replyDeviceChatFrame(handle, wire)
+                            traceReceipt(response, written)
+                            if (written) DeviceChatDeliveryStore.responseAttempt(db, response, true, System.currentTimeMillis())
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { traceReceipt(response, false) }
                 }
             }
         }
     }
 
+    private fun parsePacket(packet: ByteArray): Pair<DeviceTransportFrame, Long> {
+        val handle = ByteBuffer.wrap(packet).long
+        val frame = DeviceTransportFrame.parse(packet.copyOfRange(if (handle == 0L) 8 else 72, packet.size))
+        require(active() && frame.recipientAccount.contentEquals(account) && frame.recipientDeviceId == identity.deviceId)
+        val peer = requireNotNull(roster.authorizedPeer(frame.senderAccount, frame.senderDeviceId, 1))
+        if (restricted) require(frame.verify(peer.signingKey))
+        val inline = handle != 0L && RustBridge.verifySignature(frame.replyOffer(), packet.copyOfRange(8, 72), peer.signingKey)
+        return frame to if (inline) handle else 0L
+    }
+
     internal fun process(scope: CoroutineScope, frame: DeviceTransportFrame, inline: Boolean): ByteArray? {
+        if (restricted || staged != null) {
+            check(active() && frame.recipientAccount.contentEquals(account) && frame.recipientDeviceId == identity.deviceId)
+        }
         when (frame.kind) {
             DeviceTransportFrame.Kind.SESSION_REQUEST -> {
                 val prekey = transport.acceptRequest(frame, identity)
@@ -109,6 +147,7 @@ internal class DeviceChatTransportRuntime(
                                 arrayOf(logical))
                             storedMessage = logical
                         }
+                        if (restricted) check(active())
                         changed = true
                         ready
                     }, allowRepair = inline)
@@ -116,6 +155,7 @@ internal class DeviceChatTransportRuntime(
                     ChatDeliveryTrace.record(context.cacheDir, ChatDeliveryTrace.Event.RECEIVE_FAILED, incoming)
                     throw e
                 }
+                if (storedMessage != null) ReceiveStats.count(ReceiveStats.Event.COMMITTED)
                 storedMessage?.let { ChatDeliveryTrace.record(context.cacheDir, ChatDeliveryTrace.Event.STORED, it) }
                 if (!changed) {
                     val kind = DeviceTransportFrame.parse(reply).kind
@@ -123,7 +163,7 @@ internal class DeviceChatTransportRuntime(
                         ChatDeliveryTrace.Event.SESSION_NEEDED else ChatDeliveryTrace.Event.REPLAY
                     ChatDeliveryTrace.record(context.cacheDir, event, incoming)
                 }
-                if (changed) refresh(frame.senderAccount)
+                if (changed && !restricted) refresh(frame.senderAccount)
                 // The authenticated inline reply can proceed while Android posts the durable alert.
                 if (storedMessage != null) scope.launch {
                     try { drainAlerts() }
@@ -135,8 +175,8 @@ internal class DeviceChatTransportRuntime(
             DeviceTransportFrame.Kind.DEVICE_STORAGE_ACK, DeviceTransportFrame.Kind.ACCOUNT_STORAGE_ACK -> {
                 val messageId = transport.acceptAcknowledgment(frame, identity)
                 ChatDeliveryTrace.record(context.cacheDir, ChatDeliveryTrace.Event.RECEIPT_ACCEPTED, messageId)
-                refresh(frame.senderAccount)
-                Log.i(TAG, "C0 ACK committed kind=${frame.kind} job=${tag(frame)}")
+                if (!restricted) refresh(frame.senderAccount)
+                if (!restricted) Log.i(TAG, "C0 ACK committed kind=${frame.kind} job=${tag(frame)}")
             }
             else -> throw IllegalArgumentException("Unexpected incoming C0 kind")
         }
@@ -160,7 +200,10 @@ internal class DeviceChatTransportRuntime(
         }
         for (id in pending) {
             try {
-                val outcome = DirectMessageNotifications.showCommitted(context, db, primary, id, decrypt)
+                if (restricted && !active()) return
+                val outcome = DirectMessageNotifications.showCommitted(context, db, primary, id, decrypt, restricted)
+                ReceiveStats.count(if (outcome == ChatDeliveryTrace.Event.NOTIFICATION_POSTED)
+                    ReceiveStats.Event.ALERT_POSTED else ReceiveStats.Event.ALERT_SUPPRESSED)
                 ChatDeliveryTrace.record(context.cacheDir, outcome, id)
                 db.execSQL("UPDATE device_chat_alerts SET posted=1 WHERE message_id=?", arrayOf(id))
             } catch (e: Exception) {
@@ -175,10 +218,12 @@ internal class DeviceChatTransportRuntime(
         if (now >= pruneAt) { drainAlerts(); DeviceChatDeliveryStore.prune(db, now); pruneAt = now + 60_000 }
         for (wire in DeviceChatDeliveryStore.responses(db, identity.deviceId, now)) {
             val frame = DeviceTransportFrame.parse(wire)
+            if (restricted && frame.kind !in setOf(DeviceTransportFrame.Kind.DEVICE_STORAGE_ACK,
+                    DeviceTransportFrame.Kind.ACCOUNT_STORAGE_ACK, DeviceTransportFrame.Kind.PREKEY)) continue
             dispatch(scope, activeReplies, frame, 3) { onion ->
                 var written = false
                 try {
-                    written = RustBridge.sendDeviceOnionFrame(onion, wire)
+                    written = io?.send?.invoke(onion, wire) ?: RustBridge.sendDeviceOnionFrame(onion, wire)
                 } finally {
                     traceReceipt(frame, written)
                     DeviceChatDeliveryStore.responseAttempt(db, frame, written, System.currentTimeMillis())
@@ -238,7 +283,7 @@ internal class DeviceChatTransportRuntime(
                 if (active() && frame.senderAccount.contentEquals(account) && frame.senderDeviceId == identity.deviceId)
                     roster.authorizedPeer(frame.recipientAccount, peer, 1)?.let { send(it.onion) }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { Log.w(TAG, "C0 send deferred: ${e.message}") }
+            catch (e: Exception) { Log.w(TAG, "C0 send deferred") }
             finally { busy.remove(peer) }
         }
     }
@@ -247,6 +292,7 @@ internal class DeviceChatTransportRuntime(
 
     private fun traceReceipt(frame: DeviceTransportFrame, written: Boolean) {
         if (frame.kind == DeviceTransportFrame.Kind.DEVICE_STORAGE_ACK || frame.kind == DeviceTransportFrame.Kind.ACCOUNT_STORAGE_ACK) {
+            if (written) ReceiveStats.count(ReceiveStats.Event.RECEIPT_WRITTEN)
             val logical = DeviceTransportFrame.logicalId(frame.recipientAccount, frame.recipientDeviceId, frame.jobId)
             ChatDeliveryTrace.record(context.cacheDir,
                 if (written) ChatDeliveryTrace.Event.RECEIPT_WRITTEN else ChatDeliveryTrace.Event.RECEIPT_RETRY, logical)

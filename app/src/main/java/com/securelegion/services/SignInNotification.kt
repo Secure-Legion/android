@@ -43,12 +43,15 @@ internal object SignInNotification {
 
     fun build(context: Context, channel: String, tunnelOff: Boolean = false): Notification {
         val promptForSignIn = !tunnelOff || SessionManager.needsSignIn
+        val locked = !tunnelOff && TorService.isRunning() && SessionManager.needsSignIn
         return NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_shield)
             .setContentTitle(context.getString(
-                if (promptForSignIn) R.string.signed_out_title else R.string.tunnel_off_title
+                if (locked) R.string.secure_locked_title
+                else if (promptForSignIn) R.string.signed_out_title else R.string.tunnel_off_title
             ))
             .setContentText(context.getString(when {
+                locked -> R.string.secure_locked_action
                 !tunnelOff -> R.string.signed_out_action
                 promptForSignIn -> R.string.tunnel_off_locked_action
                 else -> R.string.tunnel_off_action

@@ -20,7 +20,8 @@ internal class DelegatedGroupStateStore(private val database: SecureLegionDataba
                               val deleted: Boolean, val deliveryStatus: String?)
     data class DisplayState(val summary: JSONObject, val messages: List<DisplayMessage>,
                             val drafts: List<DelegatedGroupMessageOutbox.Pending>,
-                            val hasOlder: Boolean, val index: GroupHistoryWindow.Index?)
+                            val hasOlder: Boolean, val index: GroupHistoryWindow.Index?,
+                            val roleEvents: List<GroupRoleEvent>)
     class SnapshotChanged : Exception()
 
     fun createGroup(name: String, account: ByteArray,
@@ -456,7 +457,8 @@ internal class DelegatedGroupStateStore(private val database: SecureLegionDataba
                     groupKey = state.groupKey)
                 val rows = page.getJSONArray("messages")
                 GroupHistoryWindow.Page(List(rows.length()) { rows.getJSONObject(it) },
-                    page.getBoolean("has_more"), if (page.isNull("next")) null else page.getString("next"))
+                    page.getBoolean("has_more"), if (page.isNull("next")) null else page.getString("next"),
+                    GroupRoleEvent.fromNative(page.optJSONArray("role_events")))
             }
             val waiting = window.rows.chunked(256).flatMapTo(HashSet()) {
                 pendingForDisplay(db, groupId, it)
@@ -502,7 +504,7 @@ internal class DelegatedGroupStateStore(private val database: SecureLegionDataba
                     "WHERE group_id=? AND state_hash=? AND op_count=?",
                     arrayOf(groupId, marker.first, marker.second))).use { it.moveToFirst() })
                 throw SnapshotChanged()
-            return DisplayState(summary, messages, drafts, window.hasOlder, window.index)
+            return DisplayState(summary, messages, drafts, window.hasOlder, window.index, window.roleEvents)
         } finally { state.groupKey.fill(0) }
     }
 
@@ -569,7 +571,8 @@ internal class DelegatedGroupStateStore(private val database: SecureLegionDataba
                                historyReceipt: ByteArray? = null,
                                incomingKey: ByteArray? = null,
                                foreignSource: ByteArray? = null,
-                               nowMs: Long = System.currentTimeMillis()): JSONObject {
+                               nowMs: Long = System.currentTimeMillis(),
+                               onUnread: ((String) -> Unit)? = null): JSONObject {
         require(db.inTransaction() && incoming.size in 5..24 * 1024 * 1024 &&
             ratifications.size <= 4096 && ratifications.all { it.size == 134 } &&
             observedAccounts.size <= 128 && observedAccounts.all { it.size == 32 } &&
@@ -713,7 +716,13 @@ internal class DelegatedGroupStateStore(private val database: SecureLegionDataba
                                 info.getString("op_type"), records[index],
                                 info.getLong("lamport"), info.getLong("timestamp_ms")))
                         if (!historical && info.getString("op_type") == "MsgAdd" &&
-                            info.getString("account_public") != b64(account)) unread++
+                            info.getString("account_public") != b64(account) &&
+                            !summary.optBoolean("deleted") && !summary.optBoolean("pending_invite") &&
+                            summary.optString("our_role") != "Removed" &&
+                            !GroupNameExchange.blocked(db, info.getString("account_public"))) {
+                            unread++
+                            onUnread?.invoke(opId)
+                        }
                     }
                     db.execSQL("INSERT OR IGNORE INTO delegated_group_acceptance " +
                         "(op_id,group_id,operation_hash,accepted_at_ms) VALUES (?,?,?,?)",

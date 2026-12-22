@@ -36,7 +36,7 @@ internal object DirectMessageNotifications {
 
     /** Read the committed row after pending edits, removals and read state have been applied. */
     fun showCommitted(context: Context, db: SupportSQLiteDatabase, primary: Boolean,
-                      messageId: String, decrypt: (String) -> String): ChatDeliveryTrace.Event {
+                      messageId: String, decrypt: (String) -> String, privateOnly: Boolean = false): ChatDeliveryTrace.Event {
         val sql = if (primary) """
             SELECT c.id, COALESCE(c.nickname,c.displayName), m.messageType, m.encryptedContent
             FROM messages m JOIN contacts c ON c.id=m.contactId
@@ -54,7 +54,7 @@ internal object DirectMessageNotifications {
             val sender = row.getString(1)
             val type = row.getString(2)
             val encrypted = row.getString(3)
-            post(context, messageId, contactId, linkedAccount, sender) {
+            post(context, messageId, contactId, linkedAccount, sender, privateOnly) {
                 when (type) {
                     "IMAGE" -> "Sent a photo"
                     "VOICE" -> "New voice message"
@@ -71,7 +71,7 @@ internal object DirectMessageNotifications {
     }
 
     private fun post(context: Context, messageId: String, contactId: Long?, linkedAccount: String?,
-                     sender: String, preview: () -> String): ChatDeliveryTrace.Event {
+                     sender: String, privateOnly: Boolean = false, preview: () -> String): ChatDeliveryTrace.Event {
         val manager = context.getSystemService(NotificationManager::class.java)
         val prefs = context.getSharedPreferences("notifications_prefs", Context.MODE_PRIVATE)
         if (!manager.areNotificationsEnabled() || !prefs.getBoolean("notifications_enabled", true) ||
@@ -82,6 +82,9 @@ internal object DirectMessageNotifications {
             return ChatDeliveryTrace.Event.CHAT_OPEN
         if (contactId != null && context.getSharedPreferences("muted_contacts", Context.MODE_PRIVATE)
                 .getBoolean("muted_$contactId", false)) return ChatDeliveryTrace.Event.MUTED
+
+        if (privateOnly || hideContent(context))
+            return generic(context, messageId)
 
         val thread = contactId?.toString() ?: "linked_$linkedAccount"
         val needsLock = contactId != null && SessionManager.isLocked(context) &&
@@ -122,7 +125,53 @@ internal object DirectMessageNotifications {
             .setGroup("MESSAGES_$thread")
         if (!prefs.getBoolean("sound_enabled", true)) notification.setSilent(true)
         if (Discreet.handled(context)) return ChatDeliveryTrace.Event.NOTIFICATIONS_DISABLED
+        if (hideContent(context)) return generic(context, messageId)
         manager.notify(messageId, 1, notification.build())
         return ChatDeliveryTrace.Event.NOTIFICATION_POSTED
+    }
+
+    private fun hideContent(context: Context) = SessionManager.isLocked(context) ||
+        context.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked ||
+        !context.getSystemService(android.os.PowerManager::class.java).isInteractive
+
+    /** No participant, thread, preview or reply action. Splash enforces the
+     * same entry policy as launching from the home screen. */
+    private fun generic(context: Context, tag: String): ChatDeliveryTrace.Event {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val prefs = context.getSharedPreferences("notifications_prefs", Context.MODE_PRIVATE)
+        if (!manager.areNotificationsEnabled() || !prefs.getBoolean("notifications_enabled", true) ||
+            manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE ||
+            Discreet.handled(context)) return ChatDeliveryTrace.Event.NOTIFICATIONS_DISABLED
+        if (manager.getNotificationChannel(CHANNEL_ID) == null) createChannel(manager)
+        val open = PendingIntent.getActivity(context, 710,
+            Intent(context, com.securelegion.SplashActivity::class.java).setAction(Intent.ACTION_MAIN)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_shield).setContentTitle("Secure").setContentText("New message")
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).setOnlyAlertOnce(true)
+            .setGroup("MESSAGES_PRIVATE")
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setContentIntent(open)
+        if (!prefs.getBoolean("sound_enabled", true)) notification.setSilent(true)
+        manager.notify(tag, 1, notification.build())
+        return ChatDeliveryTrace.Event.NOTIFICATION_POSTED
+    }
+
+    fun drainGroups(context: Context, db: SupportSQLiteDatabase) {
+        val alerts = db.query("""SELECT a.op,a.group_id,g.isMuted,g.unreadCount,g.isPendingInvite
+            FROM receive_group_alerts a LEFT JOIN groups g ON g.groupId=a.group_id
+            ORDER BY a.rowid LIMIT 32""").use { rows ->
+            buildList {
+                while (rows.moveToNext()) add(rows.getString(0) to
+                    (rows.getInt(2) == 0 && rows.getInt(3) > 0 && rows.getInt(4) == 0 &&
+                        TorService.activeGroupId != rows.getString(1)))
+            }
+        }
+        for ((op, eligible) in alerts) {
+            val posted = eligible && generic(context, ReceiveInbox.digest(op.toByteArray())) ==
+                ChatDeliveryTrace.Event.NOTIFICATION_POSTED
+            ReceiveStats.count(if (posted) ReceiveStats.Event.ALERT_POSTED else ReceiveStats.Event.ALERT_SUPPRESSED)
+            db.execSQL("DELETE FROM receive_group_alerts WHERE op=?", arrayOf(op))
+        }
     }
 }

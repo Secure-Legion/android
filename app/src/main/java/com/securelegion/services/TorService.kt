@@ -561,7 +561,7 @@ class TorService : Service() {
         ensureStartedOnce()
 
         // Independent-device roster exchange is activated only for an unlocked,
-        // signed-roster-authorized installation. Its own loop stops on lock.
+        // signed-roster-authorized installation. Locking leaves only inbound delivery and replies.
         if (deviceRosterRuntime == null) deviceRosterRuntime = DeviceRosterRuntime(this)
         deviceRosterRuntime?.start(serviceScope)
 

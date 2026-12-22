@@ -1,6 +1,6 @@
 package com.securelegion.services
 
-/** Only public routing state survives an app lock. The native inbox holds bounded wire frames. */
+/** Public listener state. A separate warm receive grant governs processing after lock. */
 internal class DeviceOnionListener(private val stopNative: () -> Unit) {
     private var account: ByteArray? = null
     private var onion: String? = null

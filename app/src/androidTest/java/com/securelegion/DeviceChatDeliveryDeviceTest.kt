@@ -248,7 +248,11 @@ class DeviceChatDeliveryDeviceTest {
                     val notice = requireNotNull(posted(id)).notification
                     assertEquals(DirectMessageNotifications.CHANNEL_ID, notice.channelId)
                     assertEquals(NotificationManager.IMPORTANCE_HIGH, manager.getNotificationChannel(notice.channelId).importance)
-                    assertEquals("Banner fixture", notice.extras.getCharSequence(Notification.EXTRA_TITLE))
+                    val locked = com.securelegion.utils.SessionManager.isLocked(context) ||
+                        context.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked ||
+                        !context.getSystemService(android.os.PowerManager::class.java).isInteractive
+                    assertEquals(if (locked) "Secure" else "Banner fixture",
+                        notice.extras.getCharSequence(Notification.EXTRA_TITLE))
                     assertEquals("New message", notice.extras.getCharSequence(Notification.EXTRA_TEXT))
                     if (InstrumentationRegistry.getArguments().getString("verifySystemBanner") == "yes") {
                         // SystemUI records the exact notification key when it displays the banner.
@@ -278,7 +282,8 @@ class DeviceChatDeliveryDeviceTest {
                     val (previewId, previewFrame) = next(body)
                     transport.acceptAcknowledgment(DeviceTransportFrame.parse(receive(previewFrame)), sender)
                     waitFor(previewId, true)
-                    assertEquals("hello", posted(previewId)?.notification?.extras?.getCharSequence(Notification.EXTRA_TEXT))
+                    assertEquals(if (locked) "New message" else "hello",
+                        posted(previewId)?.notification?.extras?.getCharSequence(Notification.EXTRA_TEXT))
                     prefs.edit().putBoolean("notifications_enabled", false).commit()
                     val (silentId, silentFrame) = next(body)
                     transport.acceptAcknowledgment(DeviceTransportFrame.parse(receive(silentFrame)), sender)
